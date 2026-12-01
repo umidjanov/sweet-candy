@@ -41,6 +41,7 @@ export const TelegramProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         tg.ready();
         tg.expand();
+        tg.disableVerticalSwipes?.();
         tg.setHeaderColor('#FAF8F6');
         tg.setBackgroundColor('#FAF8F6');
       } catch (e) {

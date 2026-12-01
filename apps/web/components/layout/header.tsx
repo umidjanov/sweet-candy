@@ -25,10 +25,8 @@ export const Header: React.FC = () => {
   const { t } = useTranslation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const [isVisible, setIsVisible] = useState(true);
   const [isScrolled, setIsScrolled] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const lastScrollY = useRef(0);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -41,48 +39,26 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    let ticking = false;
-
     const handleScroll = () => {
-      if (ticking) return;
-      ticking = true;
-
-      window.requestAnimationFrame(() => {
-        const currentY = Math.max(window.scrollY || window.pageYOffset || 0, 0);
-        setIsScrolled(currentY > 10);
-
-        if (mobileMenuOpen || userDropdownOpen) {
-          setIsVisible(true);
-        } else if (currentY <= 40) {
-          setIsVisible(true);
-        } else if (currentY > lastScrollY.current + 6 && currentY > 72) {
-          // Scrolling down -> hide navbar smoothly
-          setIsVisible(false);
-        } else if (currentY < lastScrollY.current - 6) {
-          // Scrolling up -> show navbar smoothly
-          setIsVisible(true);
-        }
-
-        lastScrollY.current = currentY;
-        ticking = false;
-      });
+      const currentY = Math.max(window.scrollY || window.pageYOffset || 0, 0);
+      setIsScrolled(currentY > 10);
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [mobileMenuOpen, userDropdownOpen]);
+  }, []);
 
   return (
     <>
       <header
-        className={`fixed top-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#EEE6E9] pt-[env(safe-area-inset-top)] transition-transform duration-300 ease-in-out will-change-transform ${
-          isVisible ? 'translate-y-0' : '-translate-y-full'
-        } ${isScrolled ? 'shadow-soft' : ''}`}
+        className={`sticky top-0 left-0 right-0 z-40 w-full max-w-full bg-white/95 backdrop-blur-md border-b border-[#EEE6E9] pt-[env(safe-area-inset-top)] transition-shadow duration-200 ${
+          isScrolled ? 'shadow-soft' : ''
+        }`}
       >
-      <div className="max-w-7xl 3xl:max-w-[1440px] mx-auto px-2.5 xs:px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-2 h-14 xs:h-16 lg:h-20">
+      <div className="max-w-7xl 3xl:max-w-[1440px] mx-auto px-2.5 xs:px-3 sm:px-6 lg:px-8 w-full">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 h-14 xs:h-16 lg:h-20 min-w-0">
           {/* Logo */}
-          <Link href="/" className="group min-w-0 flex-shrink-0 hover:opacity-95 transition-opacity">
+          <Link href="/" className="group min-w-0 flex-shrink overflow-hidden hover:opacity-95 transition-opacity">
             <BrandLogo size="md" tagline={t.common.tagline} />
           </Link>
 
@@ -115,7 +91,7 @@ export const Header: React.FC = () => {
           </nav>
 
           {/* Action CTAs & Auth */}
-          <div className="flex items-center gap-1.5 xs:gap-2 sm:gap-3 flex-shrink-0">
+          <div className="flex items-center gap-1 xs:gap-1.5 sm:gap-3 flex-shrink-0">
             {/* Language Switcher (shown on 360px+ phones, tablets & desktop; also inside watch/mobile drawer) */}
             <div className="hidden xs:block">
               <LanguageSwitcher variant="header" />
@@ -124,7 +100,7 @@ export const Header: React.FC = () => {
             {/* Cart Icon */}
             <Link
               href="/cart"
-              className="relative p-2 xs:p-2.5 rounded-xl text-[#29252A] hover:bg-[#FFF0F5] hover:text-[#E85D8E] transition-colors"
+              className="relative p-1.5 xs:p-2 sm:p-2.5 rounded-xl text-[#29252A] hover:bg-[#FFF0F5] hover:text-[#E85D8E] transition-colors"
               title={t.nav.cart}
               aria-label={t.nav.cart}
             >
@@ -141,15 +117,15 @@ export const Header: React.FC = () => {
               <div className="relative hidden xs:block" ref={dropdownRef}>
                 <button
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                  className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-[#EEE6E9] hover:border-[#E85D8E] bg-[#FAF8F6] transition-colors"
+                  className="flex items-center gap-1 sm:gap-2 px-1.5 py-1 sm:px-3 sm:py-2 rounded-xl border border-[#EEE6E9] hover:border-[#E85D8E] bg-[#FAF8F6] transition-colors"
                 >
-                  <div className="w-7 h-7 rounded-lg bg-[#E85D8E] text-white flex items-center justify-center text-xs font-bold uppercase flex-shrink-0">
+                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#E85D8E] text-white flex items-center justify-center text-xs font-bold uppercase flex-shrink-0">
                     {user?.firstName?.[0] || 'U'}
                   </div>
                   <span className="text-sm font-semibold text-[#29252A] hidden md:inline max-w-[100px] truncate">
                     {user?.firstName}
                   </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#817781]" />
+                  <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#817781] hidden sm:block" />
                 </button>
 
                 {userDropdownOpen && (
@@ -249,7 +225,7 @@ export const Header: React.FC = () => {
             {/* Mobile & Tablet hamburger button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 lg:hidden text-[#29252A] hover:bg-[#FFF0F5] rounded-xl transition-colors"
+              className="p-1.5 xs:p-2 lg:hidden text-[#29252A] hover:bg-[#FFF0F5] rounded-xl transition-colors"
               aria-label="Toggle menu"
             >
               {mobileMenuOpen ? <X className="w-5 h-5 xs:w-6 xs:h-6" /> : <Menu className="w-5 h-5 xs:w-6 xs:h-6" />}
@@ -394,7 +370,6 @@ export const Header: React.FC = () => {
         </div>
       )}
       </header>
-      <div className="h-14 xs:h-16 lg:h-20 flex-shrink-0" aria-hidden="true" />
     </>
   );
 };

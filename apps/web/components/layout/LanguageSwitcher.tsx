@@ -60,12 +60,12 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
     <div className={`relative ${className}`} ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[#29252A] hover:bg-[#FFF0F5] hover:text-[#E85D8E] border border-[#EEE6E9] bg-white transition-colors shadow-2xs"
+        className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold text-[#29252A] hover:bg-[#FFF0F5] hover:text-[#E85D8E] border border-[#EEE6E9] bg-white transition-colors shadow-2xs"
         aria-label="Change language"
       >
-        <span className="text-base leading-none">{currentLang.flag}</span>
+        <span className="text-sm sm:text-base leading-none">{currentLang.flag}</span>
         <span className="uppercase font-semibold tracking-wide">{currentLang.code}</span>
-        <ChevronDown className={`w-3.5 h-3.5 text-[#817781] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#817781] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (

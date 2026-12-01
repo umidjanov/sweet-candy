@@ -75,6 +75,8 @@ export interface TelegramWebApp {
   setBackgroundColor(color: string): void;
   enableClosingConfirmation(): void;
   disableClosingConfirmation(): void;
+  disableVerticalSwipes?(): void;
+  enableVerticalSwipes?(): void;
 }
 
 declare global {

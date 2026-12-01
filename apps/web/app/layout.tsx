@@ -36,7 +36,7 @@ export default function RootLayout({
           strategy="beforeInteractive"
         />
       </head>
-      <body className="min-h-[100dvh] flex flex-col font-sans bg-[#FAF8F6] text-[#29252A] antialiased overflow-x-hidden selection:bg-[#FFF0F5] selection:text-[#E85D8E]">
+      <body className="min-h-[100dvh] flex flex-col font-sans bg-[#FAF8F6] text-[#29252A] antialiased [overflow-x:clip] selection:bg-[#FFF0F5] selection:text-[#E85D8E]">
         <I18nProvider>
           <AuthProvider>
             <CartProvider>
