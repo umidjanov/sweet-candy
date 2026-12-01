@@ -1,6 +1,9 @@
+import fs from 'fs';
+import path from 'path';
 import { OrderStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { env, getPublicAppUrl } from '../../config/env';
+import { uploadDir } from '../../middleware/upload';
 import { TelegramService } from './telegram.service';
 import { OrderService } from '../../services/order.service';
 
@@ -347,8 +350,8 @@ export class TelegramBotRunner {
   private static getPricesKeyboard() {
     return {
       keyboard: [
-        [{ text: '📉 Arzondan qimmatga' }, { text: '📈 Qimmatdan arzonga' }],
-        [{ text: '🍰 Rasmlar bilan ko‘rish' }, { text: '⬅️ Ortga qaytish' }],
+        [{ text: '📉 Eng arzonidan' }, { text: '📈 Eng qimmatidan' }],
+        [{ text: '💵 Narx belgilash' }, { text: '⬅️ Ortga qaytish' }],
       ],
       resize_keyboard: true,
       is_persistent: true,
@@ -499,22 +502,52 @@ export class TelegramBotRunner {
         return;
       }
 
-      // 3. Prices section (sorted ascending / descending)
-      if (text === '📉 Arzondan qimmatga') {
-        await this.sendPricesCatalog(token, chatId, 'asc');
+      // 3. Prices section (sorted ascending / descending + custom budget/range filter)
+      if (text === '📉 Eng arzonidan' || text === '📉 Arzondan qimmatga') {
+        await this.sendPricesCatalog(token, chatId, { order: 'asc' });
         return;
       }
-      if (text === '📈 Qimmatdan arzonga') {
-        await this.sendPricesCatalog(token, chatId, 'desc');
+      if (text === '📈 Eng qimmatidan' || text === '📈 Qimmatdan arzonga') {
+        await this.sendPricesCatalog(token, chatId, { order: 'desc' });
         return;
       }
+      if (text === '💵 Narx belgilash' || lower.includes('narx belgilash')) {
+        await this.promptPriceFilter(token, chatId);
+        return;
+      }
+
+      // Parse typed price budget / range like "200000" or "100000-300000"
+      const cleanedRangeText = text.replace(/\s+/g, '');
+      const rangeMatch = cleanedRangeText.match(/^(\d{3,9})[-–—](\d{3,9})$/);
+      if (rangeMatch) {
+        const a = Number(rangeMatch[1]);
+        const b = Number(rangeMatch[2]);
+        await this.sendPricesCatalog(token, chatId, {
+          order: 'asc',
+          minPrice: Math.min(a, b),
+          maxPrice: Math.max(a, b),
+          sendCards: true,
+        });
+        return;
+      }
+      const singlePriceMatch = cleanedRangeText.match(/^(\d{4,9})$/);
+      if (singlePriceMatch) {
+        const maxPrice = Number(singlePriceMatch[1]);
+        await this.sendPricesCatalog(token, chatId, {
+          order: 'asc',
+          maxPrice,
+          sendCards: true,
+        });
+        return;
+      }
+
       if (
         normalizedCmd === '/prices' ||
         text === '💰 Narxlar' ||
         text === '💰 Narxlarni ko‘rish' ||
         lower.includes('narx')
       ) {
-        await this.sendPricesCatalog(token, chatId, 'asc');
+        await this.sendPricesCatalog(token, chatId, { order: 'asc' });
         return;
       }
 
@@ -531,11 +564,11 @@ export class TelegramBotRunner {
 
       // 5. My orders
       if (normalizedCmd === '/orders' || text === '📦 Buyurtmalarim' || lower.includes('buyurtma')) {
-        await this.sendMyOrders(token, chatId);
+        await this.sendMyOrders(token, chatId, msg.from?.username);
         return;
       }
 
-      // 6. Seller cabinet
+      // 6. Seller cabinet (ALL confectioners + seller controls)
       if (
         normalizedCmd === '/seller' ||
         text === '👨‍🍳 Qandolatchi kabineti' ||
@@ -593,7 +626,23 @@ export class TelegramBotRunner {
       if (data === 'open_menu') {
         await this.sendProductsCatalog(token, chatId);
       } else if (data === 'open_prices') {
-        await this.sendPricesCatalog(token, chatId, 'asc');
+        await this.sendPricesCatalog(token, chatId, { order: 'asc' });
+      } else if (data === 'price_filter_prompt') {
+        await this.promptPriceFilter(token, chatId);
+      } else if (data.startsWith('price_range:')) {
+        const [, minStr, maxStr, sortStr] = data.split(':');
+        const minPrice = Number(minStr) > 0 ? Number(minStr) : undefined;
+        const maxPrice = Number(maxStr) > 0 ? Number(maxStr) : undefined;
+        const order: 'asc' | 'desc' = sortStr === 'desc' ? 'desc' : 'asc';
+        await this.sendPricesCatalog(token, chatId, {
+          order,
+          minPrice,
+          maxPrice,
+          sendCards: minPrice !== undefined || maxPrice !== undefined,
+        });
+      } else if (data.startsWith('seller_products:')) {
+        const sellerId = data.replace('seller_products:', '').trim();
+        await this.sendProductsCatalog(token, chatId, sellerId);
       } else if (data === 'open_help') {
         await this.sendHelpMessage(token, chatId);
       } else if (data === 'open_main') {
@@ -846,33 +895,213 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Sends ALL sweets with their prices and swaps bottom keyboard to 4 price-section buttons
+   * Formats product availability status in clear Uzbek
    */
-  private static async sendPricesCatalog(token: string, chatId: number, order: 'asc' | 'desc' = 'asc') {
+  private static formatAvailabilityUz(status?: string): string {
+    switch (status) {
+      case 'AVAILABLE':
+        return '✅ Sotuvda mavjud';
+      case 'PRE_ORDER_ONLY':
+        return '📅 Buyurtma asosida tayyorlanadi';
+      case 'OUT_OF_STOCK':
+        return '⏳ Vaqtincha tugagan';
+      default:
+        return '✅ Sotuvda';
+    }
+  }
+
+  /**
+   * Builds full Uzbek product card text with every site field
+   */
+  private static buildProductDetailsText(prod: any): string {
+    const formattedPrice = Number(prod.price).toLocaleString('ru-RU');
+    const currency = prod.currency || 'UZS';
+    const prepTime = prod.preparationTimeHours ? `${prod.preparationTimeHours} soat` : 'Darhol';
+    const categoryName = prod.category?.name ? this.escapeMarkdown(prod.category.name) : null;
+    const statusLabel = this.formatAvailabilityUz(prod.availabilityStatus);
+
+    const specs: string[] = [];
+    if (prod.portionSize) specs.push(`🍽️ Porsiya: ${this.escapeMarkdown(prod.portionSize)}`);
+    if (prod.weightGrams) specs.push(`⚖️ Og‘irligi: ${prod.weightGrams} g`);
+    if (prod.minimumQuantity && Number(prod.minimumQuantity) > 1) {
+      specs.push(`📦 Min. buyurtma: ${prod.minimumQuantity} dona`);
+    }
+
+    const ingredientsText =
+      Array.isArray(prod.ingredients) && prod.ingredients.length > 0
+        ? prod.ingredients
+            .map((ing: any) => `${this.escapeMarkdown(ing.name)}${ing.isAllergen ? ' (⚠️ allergen)' : ''}`)
+            .join(', ')
+        : '';
+
+    const sellerName = prod.seller?.storeName ? this.escapeMarkdown(prod.seller.storeName) : 'Sweet CANDY';
+    const sellerLocation = [prod.seller?.city, prod.seller?.serviceArea]
+      .filter(Boolean)
+      .map((v: string) => this.escapeMarkdown(v))
+      .join(', ');
+    const sellerPhone =
+      prod.seller?.showPublicPhone && prod.seller?.publicPhone
+        ? this.escapeMarkdown(prod.seller.publicPhone)
+        : '';
+    const ratingVal = Number(prod.ratingAverage || 0);
+
+    return (
+      `🍰 *${this.escapeMarkdown(prod.name)}*\n` +
+      (categoryName ? `📂 *Bo‘lim:* ${categoryName}\n` : '') +
+      `💰 *Narxi:* *${formattedPrice} ${currency}*\n` +
+      `📌 *Holat:* ${statusLabel}\n` +
+      `⏱️ *Tayyorlanish vaqti:* ${prepTime}\n` +
+      (specs.length > 0 ? `${specs.join(' • ')}\n` : '') +
+      (ratingVal > 0 ? `⭐ *Reyting:* ${ratingVal.toFixed(1)} (${prod.ratingCount || 0} ta baho)\n` : '') +
+      (ingredientsText ? `🥣 *Tarkibi:* ${ingredientsText}\n` : '') +
+      (prod.description ? `\n📝 *Batafsil:* ${this.escapeMarkdown(prod.description)}\n` : '') +
+      `\n🏪 *Qandolatchi:* ${sellerName}` +
+      (sellerLocation ? ` (${sellerLocation})` : '') +
+      (sellerPhone ? `\n📞 *Aloqa:* ${sellerPhone}` : '')
+    );
+  }
+
+  /**
+   * Sends a single rich product card with its uploaded photo and full details
+   */
+  private static async sendProductCard(token: string, chatId: number, prod: any, webAppUrl: string) {
+    const rawImageUrl =
+      prod.images && prod.images.length > 0
+        ? prod.images[0].url
+        : prod.seller?.logoUrl || prod.seller?.coverImageUrl || null;
+
+    const fullText = this.buildProductDetailsText(prod);
+    const sellerSlug = prod.seller?.slug || prod.seller?.id;
+
+    const inlineKeyboard = {
+      inline_keyboard: [
+        [
+          {
+            text: '🛒 Buyurtma berish',
+            web_app: { url: `${webAppUrl}/products/${prod.id}` },
+          },
+          ...(sellerSlug
+            ? [
+                {
+                  text: '🏪 Do‘kon',
+                  web_app: { url: `${webAppUrl}/sellers/${sellerSlug}` },
+                },
+              ]
+            : []),
+        ],
+        [
+          {
+            text: '🛍️ To‘liq menyuni ko‘rish',
+            web_app: { url: `${webAppUrl}/explore` },
+          },
+        ],
+      ],
+    };
+
+    if (rawImageUrl) {
+      await this.sendPhoto(token, chatId, rawImageUrl, fullText, inlineKeyboard);
+    } else {
+      await this.sendLongMessageWithMarkup(token, chatId, fullText, inlineKeyboard);
+    }
+  }
+
+  /**
+   * Prompts user to pick or type a custom price range/budget
+   */
+  private static async promptPriceFilter(token: string, chatId: number) {
+    const pricesKeyboard = this.getPricesKeyboard();
+    const text =
+      `💵 *Shirinlik narxini belgilash va saralash*\n\n` +
+      `Quyidagi tayyor narx oraliqlaridan birini bosing yoki chatga o‘zingiz istagan narx chegarasini yozib yuboring:\n` +
+      `• Masalan: \`200000\` (200 000 UZS gacha bo‘lgan shirinliklar)\n` +
+      `• Yoki oraliq: \`100000-350000\` (100 mingdan 350 minggacha)\n\n` +
+      `Barcha mos shirinliklar eng arzonidan balandiga qarab rasmi va to‘liq ma’lumoti bilan chiqariladi 👇`;
+
+    await this.sendMessageWithMarkup(token, chatId, text, {
+      inline_keyboard: [
+        [
+          { text: '📉 Eng arzon -> Qimmat', callback_data: 'price_range:0:0:asc' },
+          { text: '📈 Eng qimmat -> Arzon', callback_data: 'price_range:0:0:desc' },
+        ],
+        [
+          { text: '💵 150 000 gacha', callback_data: 'price_range:0:150000:asc' },
+          { text: '💵 150 000 – 300 000', callback_data: 'price_range:150000:300000:asc' },
+        ],
+        [
+          { text: '💵 300 000 – 600 000', callback_data: 'price_range:300000:600000:asc' },
+          { text: '💎 600 000+', callback_data: 'price_range:600000:0:asc' },
+        ],
+      ],
+    });
+    await this.sendMessageWithMarkup(token, chatId, 'Narxlar bo‘limi (4 ta tugma) 👇', pricesKeyboard);
+  }
+
+  /**
+   * Sends ALL sweets sorted by price (lowest->highest by default) with budget filter controls
+   */
+  private static async sendPricesCatalog(
+    token: string,
+    chatId: number,
+    options?: {
+      order?: 'asc' | 'desc';
+      minPrice?: number;
+      maxPrice?: number;
+      sendCards?: boolean;
+    }
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
     const pricesKeyboard = this.getPricesKeyboard();
+    const order: 'asc' | 'desc' = options?.order || 'asc';
+    const minPrice = options?.minPrice;
+    const maxPrice = options?.maxPrice;
 
     try {
-      const products = await prisma.product.findMany({
-        where: {
-          isHiddenByAdmin: false,
-          availabilityStatus: { in: ['AVAILABLE', 'PRE_ORDER_ONLY'] },
+      const where: any = {
+        isHiddenByAdmin: false,
+        availabilityStatus: { not: 'UNAVAILABLE' },
+        seller: {
+          approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
+          user: { status: 'ACTIVE' },
         },
+      };
+
+      if (minPrice !== undefined || maxPrice !== undefined) {
+        where.price = {};
+        if (minPrice !== undefined) where.price.gte = minPrice;
+        if (maxPrice !== undefined) where.price.lte = maxPrice;
+      }
+
+      const products = await prisma.product.findMany({
+        where,
         include: {
           seller: true,
           category: true,
+          ingredients: true,
+          images: {
+            orderBy: [{ isCover: 'desc' }, { displayOrder: 'asc' }],
+          },
         },
         orderBy: { price: order },
-        take: 50,
+        take: 100,
       });
+
+      const rangeText =
+        minPrice !== undefined && maxPrice !== undefined
+          ? ` (${minPrice.toLocaleString('ru-RU')} – ${maxPrice.toLocaleString('ru-RU')} UZS)`
+          : maxPrice !== undefined
+            ? ` (${maxPrice.toLocaleString('ru-RU')} UZS gacha)`
+            : minPrice !== undefined
+              ? ` (${minPrice.toLocaleString('ru-RU')} UZS dan yuqori)`
+              : '';
 
       if (!products || products.length === 0) {
         await this.sendMessageWithMarkup(
           token,
           chatId,
-          `💰 *Shirinliklar narxlari*\n\nHozircha faol shirinliklar qo‘shilmagan. Sayt orqali katalogga kirishingiz yoki Qandolatchi kabinetidan shirinlik qo‘shishingiz mumkin.`,
+          `💰 *Shirinliklar narxlari${rangeText}*\n\nUshbu narx oralig‘ida faol shirinlik topilmadi. Boshqa narx yozib ko‘ring yoki barchasini ko‘rish tugmasini bosing.`,
           {
             inline_keyboard: [
+              [{ text: '📉 Barchasini ko‘rish (Arzondan qimmatga)', callback_data: 'price_range:0:0:asc' }],
               [{ text: '🧁 Saytni ochish (Web App)', web_app: { url: `${webAppUrl}/explore` } }],
               [{ text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } }],
             ],
@@ -882,26 +1111,50 @@ export class TelegramBotRunner {
         return;
       }
 
-      const sortLabel = order === 'asc' ? 'Arzondan qimmatga' : 'Qimmatdan arzonga';
+      const sortLabel = order === 'asc' ? 'Eng pastdan balandga' : 'Eng balanddan pastga';
       const lines = products.map((prod, idx) => {
         const formattedPrice = Number(prod.price).toLocaleString('ru-RU');
         const prep = prod.preparationTimeHours ? `${prod.preparationTimeHours} soat` : 'Darhol';
+        const cat = prod.category?.name ? ` • 📂 ${this.escapeMarkdown(prod.category.name)}` : '';
         return (
           `${idx + 1}. 🍰 *${this.escapeMarkdown(prod.name)}* — *${formattedPrice} ${prod.currency || 'UZS'}*\n` +
-          `   🏪 ${this.escapeMarkdown(prod.seller.storeName)} • ⏱️ ${prep}`
+          `   🏪 ${this.escapeMarkdown(prod.seller?.storeName || 'Sweet CANDY')}${cat} • ⏱️ ${prep}`
         );
       });
 
       const priceText =
-        `💰 *Barcha shirinliklar va narxlar (${sortLabel}):*\n\n` +
+        `💰 *Shirinliklar va narxlar${rangeText} (${sortLabel}, ${products.length} ta):*\n\n` +
         `${lines.join('\n\n')}\n\n` +
-        `👇 Buyurtma berish yoki rasmlar bilan ko‘rish uchun tugmalardan foydalaning:`;
+        `💡 Istagan narx chegarangizni chatga yozishingiz mumkin (masalan: \`250000\` yoki \`100000-350000\`).`;
 
-      await this.sendMessageWithMarkup(token, chatId, priceText, {
+      await this.sendLongMessageWithMarkup(token, chatId, priceText, {
         inline_keyboard: [
-          [{ text: '🛒 Saytda buyurtma berish', web_app: { url: `${webAppUrl}/explore` } }],
+          [
+            { text: '📉 Eng arzon -> Qimmat', callback_data: 'price_range:0:0:asc' },
+            { text: '📈 Eng qimmat -> Arzon', callback_data: 'price_range:0:0:desc' },
+          ],
+          [
+            { text: '💵 150 minggacha', callback_data: 'price_range:0:150000:asc' },
+            { text: '💵 150–300 ming', callback_data: 'price_range:150000:300000:asc' },
+          ],
+          [
+            { text: '💵 300–600 ming', callback_data: 'price_range:300000:600000:asc' },
+            { text: '💎 600 ming+', callback_data: 'price_range:600000:0:asc' },
+          ],
+          [
+            { text: '🍰 Rasmlari bilan ko‘rish', callback_data: 'open_menu' },
+            { text: '🛒 Saytda buyurtma', web_app: { url: `${webAppUrl}/explore` } },
+          ],
         ],
       });
+
+      // When user explicitly filters by a custom price/budget, also send each matching sweet with photo & full details
+      if (options?.sendCards) {
+        for (const prod of products.slice(0, 15)) {
+          await this.sendProductCard(token, chatId, prod, webAppUrl);
+        }
+      }
+
       await this.sendMessageWithMarkup(token, chatId, 'Narxlar bo‘limi (4 ta tugma) 👇', pricesKeyboard);
     } catch (err: any) {
       console.error('Error fetching prices for Telegram bot:', err);
@@ -910,29 +1163,34 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Sends products catalog directly in Telegram chat with photos & ordering buttons
+   * Sends ALL products (or products of one specific seller) with uploaded photos & ALL site details
    */
-  private static async sendProductsCatalog(token: string, chatId: number) {
+  private static async sendProductsCatalog(token: string, chatId: number, sellerId?: string) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const productsKeyboard = this.getProductsKeyboard(webAppUrl);
 
     try {
       const products = await prisma.product.findMany({
         where: {
           isHiddenByAdmin: false,
-          availabilityStatus: { in: ['AVAILABLE', 'PRE_ORDER_ONLY'] },
+          availabilityStatus: { not: 'UNAVAILABLE' },
+          ...(sellerId ? { sellerId } : {}),
+          seller: {
+            approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
+            user: { status: 'ACTIVE' },
+          },
         },
         include: {
           seller: true,
           category: true,
+          ingredients: true,
           images: {
-            orderBy: { displayOrder: 'asc' },
+            orderBy: [{ isCover: 'desc' }, { displayOrder: 'asc' }],
           },
         },
-        orderBy: { createdAt: 'desc' },
-        take: 30,
+        orderBy: [{ createdAt: 'desc' }],
+        take: 100,
       });
-
-      const productsKeyboard = this.getProductsKeyboard(webAppUrl);
 
       if (!products || products.length === 0) {
         await this.sendMessage(
@@ -949,42 +1207,18 @@ export class TelegramBotRunner {
         return;
       }
 
-      await this.sendMessage(token, chatId, `✨ *Barcha shirinliklarimiz (${products.length} ta):* \nQuyidagi har bir shirinlikka shu yerdan turib buyurtma bera olasiz:`);
+      const titlePrefix = sellerId && products[0]?.seller?.storeName
+        ? `🏪 *"${this.escapeMarkdown(products[0].seller.storeName)}" shirinliklari (${products.length} ta):*`
+        : `✨ *Saytdagi barcha shirinliklarimiz (${products.length} ta):*`;
+
+      await this.sendMessage(
+        token,
+        chatId,
+        `${titlePrefix}\nHar bir shirinlikning rasmi, tarkibi, narxi va tayyorlanish ma’lumotlari 👇`
+      );
 
       for (const prod of products) {
-        const imageUrl = prod.images && prod.images.length > 0 ? prod.images[0].url : null;
-        const formattedPrice = Number(prod.price).toLocaleString('ru-RU');
-        const prepTime = prod.preparationTimeHours ? `${prod.preparationTimeHours} soat` : 'Darhol';
-
-        const caption =
-          `🍰 *${this.escapeMarkdown(prod.name)}*\n` +
-          `💰 *Narxi:* ${formattedPrice} UZS\n` +
-          `⏱️ *Tayyorlanish vaqti:* ${prepTime}\n` +
-          `🏪 *Qandolatchi:* ${this.escapeMarkdown(prod.seller.storeName)}\n` +
-          (prod.description ? `📝 ${this.escapeMarkdown(prod.description.substring(0, 120))}...\n` : '');
-
-        const inlineKeyboard = {
-          inline_keyboard: [
-            [
-              {
-                text: '🛒 Buyurtma berish',
-                web_app: { url: `${webAppUrl}/products/${prod.id}` },
-              },
-            ],
-            [
-              {
-                text: '🛍️ To‘liq menyuni ko‘rish',
-                web_app: { url: `${webAppUrl}/explore` },
-              },
-            ],
-          ],
-        };
-
-        if (imageUrl && (imageUrl.startsWith('http://') || imageUrl.startsWith('https://'))) {
-          await this.sendPhoto(token, chatId, imageUrl, caption, inlineKeyboard);
-        } else {
-          await this.sendMessageWithMarkup(token, chatId, caption, inlineKeyboard);
-        }
+        await this.sendProductCard(token, chatId, prod, webAppUrl);
       }
 
       await this.sendMessageWithMarkup(
@@ -999,115 +1233,367 @@ export class TelegramBotRunner {
         token,
         chatId,
         `Xatolik yuz berdi. Iltimos, ilovani oching: ${webAppUrl}`,
-        this.getProductsKeyboard(webAppUrl)
+        productsKeyboard
       );
     }
   }
 
   /**
-   * Sends user orders view (including live statuses & Yandex delivery links if linked)
+   * Sends ALL orders linked to this Telegram user (customer orders + seller incoming orders) with product photos & full details
    */
-  private static async sendMyOrders(token: string, chatId: number) {
+  private static async sendMyOrders(token: string, chatId: number, telegramUsername?: string) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const ordersKeyboard = this.getOrdersKeyboard(webAppUrl);
 
-    let linkedUser: { id: string; firstName: string } | null = null;
     try {
-      linkedUser = await prisma.user.findFirst({
-        where: { telegramChatId: BigInt(chatId) },
-        select: { id: true, firstName: true },
-      });
-    } catch {
-      linkedUser = null;
+      const chatBigInt = BigInt(chatId);
+
+      // Auto-match by telegramUsername if not yet linked by chatId
+      if (telegramUsername) {
+        await prisma.user.updateMany({
+          where: {
+            telegramChatId: null,
+            telegramUsername: { equals: telegramUsername, mode: 'insensitive' },
+          },
+          data: { telegramChatId: chatBigInt },
+        }).catch(() => {});
+      }
+
+      const [linkedUsers, linkedSeller] = await Promise.all([
+        prisma.user.findMany({
+          where: { telegramChatId: chatBigInt },
+          select: { id: true, firstName: true },
+        }),
+        prisma.sellerProfile.findFirst({
+          where: { telegramChatId: chatBigInt },
+          select: { id: true, storeName: true },
+        }),
+      ]);
+
+      const userIds = linkedUsers.map((u) => u.id);
+
+      if (userIds.length > 0 || linkedSeller) {
+        const orClauses: any[] = [];
+        if (userIds.length > 0) orClauses.push({ customerId: { in: userIds } });
+        if (linkedSeller) orClauses.push({ sellerId: linkedSeller.id });
+
+        const orders = await prisma.order.findMany({
+          where: { OR: orClauses },
+          include: {
+            seller: true,
+            items: {
+              include: {
+                product: {
+                  include: {
+                    images: { orderBy: [{ isCover: 'desc' }, { displayOrder: 'asc' }], take: 1 },
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+        });
+
+        if (orders.length === 0) {
+          await this.sendMessageWithMarkup(
+            token,
+            chatId,
+            `📦 *Buyurtmalaringiz hozircha yo‘q.*\n\nSayt yoki menyudan birinchi shirinligingizni buyurtma qilishingiz mumkin!`,
+            {
+              inline_keyboard: [
+                [{ text: '🍰 Shirinliklarni ko‘rish', callback_data: 'open_menu' }],
+                [{ text: '🛍️ Saytda buyurtma berish', web_app: { url: `${webAppUrl}/explore` } }],
+              ],
+            }
+          );
+          await this.sendMessageWithMarkup(token, chatId, 'Buyurtmalar bo‘limi (4 ta tugma) 👇', ordersKeyboard);
+          return;
+        }
+
+        await this.sendMessage(
+          token,
+          chatId,
+          `📦 *Barcha buyurtmalaringiz (${orders.length} ta):*\nHar bir buyurtma rasmi, tarkibi va holati bilan 👇`
+        );
+
+        for (const ord of orders) {
+          const isSellerIncoming = Boolean(linkedSeller && ord.sellerId === linkedSeller.id);
+          const statusTxt = TelegramService.formatStatusUz(ord.status);
+          const itemsLines = ord.items
+            .map((item) => {
+              const unit = Number(item.unitPriceSnapshot ?? Number(item.lineTotal) / Math.max(1, item.quantity));
+              return `• ${this.escapeMarkdown(item.productNameSnapshot)} x${item.quantity} × ${unit.toLocaleString('ru-RU')} = ${Number(item.lineTotal).toLocaleString('ru-RU')} ${ord.currency}`;
+            })
+            .join('\n');
+
+          const formattedDate = new Date(ord.requestedDate).toLocaleDateString('uz-UZ', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          });
+
+          const caption =
+            `${isSellerIncoming ? '📥 *KELGAN BUYURTMA*' : '📦 *BUYURTMA*'} *#${this.escapeMarkdown(ord.orderNumber)}*\n` +
+            `📌 *Holati:* *${statusTxt}*\n` +
+            `🏪 *Do‘kon:* ${this.escapeMarkdown(ord.seller.storeName)}` +
+            (ord.seller.publicPhone ? ` (${this.escapeMarkdown(ord.seller.publicPhone)})` : '') + `\n` +
+            `👤 *Xaridor:* ${this.escapeMarkdown(ord.customerName)} (${this.escapeMarkdown(ord.customerPhone)})\n\n` +
+            `🍰 *Tarkibi:*\n${itemsLines}\n\n` +
+            `📅 *Sana va vaqt:* ${this.escapeMarkdown(formattedDate)} (${this.escapeMarkdown(ord.requestedTime)})\n` +
+            `🚚 *Usul:* ${ord.deliveryType === 'DELIVERY' ? 'Yetkazib berish' : 'Olib ketish'}` +
+            (ord.deliveryAddress ? `\n📍 *Manzil:* ${this.escapeMarkdown(ord.deliveryAddress)}` : '') +
+            `\n💰 *Jami:* *${Number(ord.total).toLocaleString('ru-RU')} ${ord.currency}*` +
+            (ord.customerMessage ? `\n📝 *Izoh:* _${this.escapeMarkdown(ord.customerMessage)}_` : '') +
+            (ord.rejectionReason ? `\n❌ *Sabab:* _${this.escapeMarkdown(ord.rejectionReason)}_` : '') +
+            (ord.trackingUrl ? `\n\n📍 *Yandex yetkazib berish:* ${ord.trackingUrl}` : '');
+
+          const inlineRows: any[] = [];
+          if (isSellerIncoming) {
+            if (ord.status === 'PENDING') {
+              inlineRows.push([
+                { text: '✅ Qabul qilish', callback_data: `order_accept:${ord.id}` },
+                { text: '❌ Rad etish', callback_data: `order_reject:${ord.id}` },
+              ]);
+            } else if (ord.status === 'ACCEPTED') {
+              inlineRows.push([
+                { text: '👨‍🍳 Tayyorlanmoqda', callback_data: `order_status:${ord.id}:PREPARING` },
+                { text: '📦 Tayyor', callback_data: `order_status:${ord.id}:READY` },
+              ]);
+            } else if (ord.status === 'PREPARING') {
+              inlineRows.push([{ text: '📦 Tayyor', callback_data: `order_status:${ord.id}:READY` }]);
+            } else if (ord.status === 'READY') {
+              inlineRows.push([
+                {
+                  text: '🚚 Dastafka qilindi (Yandex link)',
+                  web_app: { url: `${webAppUrl}/seller/orders/${ord.id}?dispatch=1` },
+                },
+              ]);
+            }
+            inlineRows.push([
+              { text: '📋 Buyurtmani boshqarish', web_app: { url: `${webAppUrl}/seller/orders/${ord.id}` } },
+            ]);
+          } else {
+            if (ord.trackingUrl && /^https?:\/\//i.test(ord.trackingUrl)) {
+              inlineRows.push([{ text: '📍 Yandex xaritadan kuzatish', url: ord.trackingUrl }]);
+            }
+            inlineRows.push([
+              { text: '📋 Buyurtma tafsiloti (Sayt)', web_app: { url: `${webAppUrl}/account/orders/${ord.id}` } },
+            ]);
+          }
+
+          const firstImageUrl =
+            ord.items[0]?.productImageSnapshot ||
+            ord.items[0]?.product?.images?.[0]?.url ||
+            ord.seller?.logoUrl ||
+            null;
+
+          if (firstImageUrl) {
+            await this.sendPhoto(token, chatId, firstImageUrl, caption, { inline_keyboard: inlineRows });
+          } else {
+            await this.sendLongMessageWithMarkup(token, chatId, caption, { inline_keyboard: inlineRows });
+          }
+        }
+      } else {
+        const text =
+          `📦 *Sizning buyurtmalaringiz*\n\n` +
+          `Barcha buyurtmalaringizni rasmlari, tayyorlanish holati va *Yandex dastafka havolasini* shu botda ko‘rish uchun telefon raqamingizni ulang:`;
+
+        const inlineMarkup = {
+          inline_keyboard: [
+            [{ text: '🔔 Telegram xabarnomalarni yoqish', callback_data: 'link_customer_notifications' }],
+            [{ text: '📦 Buyurtmalarimni ko‘rish (Sayt)', web_app: { url: `${webAppUrl}/account/orders` } }],
+            [{ text: '🛍️ Yangi shirinlik buyurtma qilish', web_app: { url: webAppUrl } }],
+          ],
+        };
+
+        await this.sendMessageWithMarkup(token, chatId, text, inlineMarkup);
+      }
+
+      await this.sendMessageWithMarkup(
+        token,
+        chatId,
+        'Buyurtmalar bo‘limi (4 ta tugma) 👇',
+        ordersKeyboard
+      );
+    } catch (err: any) {
+      console.error('Error fetching orders for Telegram bot:', err);
+      await this.sendMessageWithMarkup(
+        token,
+        chatId,
+        `Buyurtmalarni yuklashda xatolik yuz berdi. Saytda ko‘ring: ${webAppUrl}/account/orders`,
+        ordersKeyboard
+      );
     }
-
-    if (linkedUser) {
-      const orders = await prisma.order.findMany({
-        where: { customerId: linkedUser.id },
-        include: { seller: true, items: true },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      });
-
-      const orderSummary =
-        orders.length > 0
-          ? orders
-              .map((ord) => {
-                const statusTxt = TelegramService.formatStatusUz(ord.status);
-                const yandexTxt = ord.trackingUrl ? `\n   📍 Yandex link: ${ord.trackingUrl}` : '';
-                return `• *#${this.escapeMarkdown(ord.orderNumber)}* — ${this.escapeMarkdown(ord.seller.storeName)}\n   Holat: *${statusTxt}*${yandexTxt}`;
-              })
-              .join('\n\n')
-          : 'Hozircha buyurtmalaringiz yo‘q.';
-
-      const text =
-        `📦 *Sizning buyurtmalaringiz (${orders.length} ta oxirgi):*\n\n` +
-        `${orderSummary}\n\n` +
-        `Barcha tafsilotlar uchun sayt/ilovada ochishingiz mumkin:`;
-
-      await this.sendMessageWithMarkup(token, chatId, text, {
-        inline_keyboard: [
-          [{ text: '📦 Buyurtmalarimni ko‘rish', web_app: { url: `${webAppUrl}/account/orders` } }],
-          [{ text: '🛍️ Yangi shirinlik buyurtma qilish', web_app: { url: webAppUrl } }],
-        ],
-      });
-    } else {
-      const text =
-        `📦 *Sizning buyurtmalaringiz*\n\n` +
-        `Buyurtmalaringiz holati (*Qabul qilindi*, *Tayyorlanmoqda*, *Tayyor*) va *Yandex dastafka havolasini* shu botda olish uchun bildirishnomalarni ulang:`;
-
-      const inlineMarkup = {
-        inline_keyboard: [
-          [{ text: '🔔 Telegram xabarnomalarni yoqish', callback_data: 'link_customer_notifications' }],
-          [{ text: '📦 Buyurtmalarimni ko‘rish (Sayt)', web_app: { url: `${webAppUrl}/account/orders` } }],
-          [{ text: '🛍️ Yangi shirinlik buyurtma qilish', web_app: { url: webAppUrl } }],
-        ],
-      };
-
-      await this.sendMessageWithMarkup(token, chatId, text, inlineMarkup);
-    }
-
-    await this.sendMessageWithMarkup(
-      token,
-      chatId,
-      'Buyurtmalar bo‘limi (4 ta tugma) 👇',
-      this.getOrdersKeyboard(webAppUrl)
-    );
   }
 
   /**
-   * Sends seller / confectioner dashboard options
+   * Sends ALL confectioners / bakery cabinets with their uploaded photos & full details + Seller controls
    */
   private static async sendSellerMenu(token: string, chatId: number) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const sellerKeyboard = this.getSellerKeyboard(webAppUrl);
 
-    const text =
-      `👨‍🍳 *Qandolatchi va Sotuvchilar kabineti*\n\n` +
-      `Siz Sweet CANDY platformasida shirinliklaringizni sotishingiz, yangi buyurtmalarni qabul qilishingiz va do‘koningizni boshqarishingiz mumkin.\n\n` +
-      `📌 *Xabarnomalarni yoqish:*\n` +
-      `Do‘koningizga yangi buyurtma kelganda Telegram-ga bildirishnoma olish uchun do‘kon panelidagi *Telegram bot xabarnomalari* bo‘limidan ulaning.`;
+    try {
+      const chatBigInt = BigInt(chatId);
+      const [sellers, myConnectedStore] = await Promise.all([
+        prisma.sellerProfile.findMany({
+          where: {
+            approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
+            user: { status: 'ACTIVE' },
+          },
+          include: {
+            user: {
+              select: { firstName: true, lastName: true, phone: true },
+            },
+            products: {
+              where: { isHiddenByAdmin: false, availabilityStatus: { not: 'UNAVAILABLE' } },
+              include: {
+                images: { orderBy: [{ isCover: 'desc' }, { displayOrder: 'asc' }], take: 1 },
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 5,
+            },
+            _count: {
+              select: { products: true, orders: true },
+            },
+          },
+          orderBy: [{ ratingAverage: 'desc' }, { createdAt: 'desc' }],
+          take: 50,
+        }),
+        prisma.sellerProfile.findFirst({
+          where: { telegramChatId: chatBigInt },
+          include: {
+            _count: { select: { products: true, orders: true } },
+          },
+        }),
+      ]);
 
-    const inlineMarkup = {
-      inline_keyboard: [
-        [
-          { text: '📊 Sotuvchi Boshqaruv Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
-        ],
-        [
-          { text: '➕ Yangi shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
-          { text: '📦 Jami buyurtmalar', web_app: { url: `${webAppUrl}/seller/orders` } },
-        ],
-        [
-          { text: '🔗 Telegram xabarnomani ulash', web_app: { url: `${webAppUrl}/seller/telegram` } },
-        ],
-      ],
-    };
+      if (myConnectedStore) {
+        await this.sendMessageWithMarkup(
+          token,
+          chatId,
+          `🏪 *Sizning ulangan do‘koningiz: ${this.escapeMarkdown(myConnectedStore.storeName)}*\n` +
+            `🍰 Shirinliklar: *${myConnectedStore._count.products} ta* • 📦 Buyurtmalar: *${myConnectedStore._count.orders} ta*`,
+          {
+            inline_keyboard: [
+              [
+                { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
+                { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
+              ],
+              [{ text: '📦 Kelgan buyurtmalar', web_app: { url: `${webAppUrl}/seller/orders` } }],
+            ],
+          }
+        );
+      }
 
-    await this.sendMessageWithMarkup(token, chatId, text, inlineMarkup);
-    await this.sendMessageWithMarkup(
-      token,
-      chatId,
-      'Qandolatchi kabineti (4 ta tugma) 👇',
-      this.getSellerKeyboard(webAppUrl)
-    );
+      if (sellers.length > 0) {
+        await this.sendMessage(
+          token,
+          chatId,
+          `👨‍🍳 *Platformadagi barcha qandolatchilik kabinetlari (${sellers.length} ta):*\nHar bir qandolatchining rasmi, manzili, telefoni va shirinliklari 👇`
+        );
+
+        for (const s of sellers) {
+          const ratingVal = Number(s.ratingAverage || 0);
+          const ownerName = [s.user?.firstName, s.user?.lastName].filter(Boolean).join(' ');
+          const approvalLabel =
+            s.approvalStatus === 'APPROVED' ? '✅ Tasdiqlangan qandolatchi' : '⏳ Tekshiruv jarayonida';
+          const locationText = [s.city, s.district, s.serviceArea, s.address]
+            .filter(Boolean)
+            .map((v) => this.escapeMarkdown(v!))
+            .join(', ');
+          const phoneText = s.showPublicPhone && s.publicPhone
+            ? this.escapeMarkdown(s.publicPhone)
+            : s.user?.phone
+              ? this.escapeMarkdown(s.user.phone)
+              : '';
+
+          const sampleProducts =
+            s.products && s.products.length > 0
+              ? '\n\n🧁 *Shirinliklaridan namunalar:*\n' +
+                s.products
+                  .map(
+                    (p) =>
+                      `• ${this.escapeMarkdown(p.name)} — *${Number(p.price).toLocaleString('ru-RU')} ${p.currency || 'UZS'}*`
+                  )
+                  .join('\n')
+              : '';
+
+          const caption =
+            `🏪 *${this.escapeMarkdown(s.storeName)}*\n` +
+            `📌 ${approvalLabel}\n` +
+            (ownerName ? `👨‍🍳 *Qandolatchi:* ${this.escapeMarkdown(ownerName)}\n` : '') +
+            (ratingVal > 0 ? `⭐ *Reyting:* ${ratingVal.toFixed(1)} (${s.ratingCount} ta baho)\n` : '') +
+            (locationText ? `📍 *Manzil / Hudud:* ${locationText}\n` : '') +
+            (phoneText ? `📞 *Telefon:* ${phoneText}\n` : '') +
+            `🍰 *Shirinliklar soni:* ${s._count.products} ta • 📦 *Buyurtmalar:* ${s._count.orders} ta\n` +
+            (s.description ? `\n📝 ${this.escapeMarkdown(s.description)}` : '') +
+            sampleProducts;
+
+          const storePhoto =
+            s.logoUrl || s.coverImageUrl || s.products?.[0]?.images?.[0]?.url || null;
+
+          const storeMarkup = {
+            inline_keyboard: [
+              [
+                {
+                  text: `🧁 Shirinliklarini ko‘rish (${s._count.products})`,
+                  callback_data: `seller_products:${s.id}`,
+                },
+              ],
+              [
+                {
+                  text: '🌐 Do‘konni saytda ochish',
+                  web_app: { url: `${webAppUrl}/sellers/${s.slug || s.id}` },
+                },
+              ],
+            ],
+          };
+
+          if (storePhoto) {
+            await this.sendPhoto(token, chatId, storePhoto, caption, storeMarkup);
+          } else {
+            await this.sendLongMessageWithMarkup(token, chatId, caption, storeMarkup);
+          }
+        }
+      }
+
+      const cabinetText =
+        `👨‍🍳 *Qandolatchi va Sotuvchilar boshqaruvi*\n\n` +
+        `O‘z do‘koningizni ochish, yangi shirinlik joylash yoki kelgan buyurtmalarni boshqarish uchun quyidagi tugmalardan foydalaning:`;
+
+      const inlineMarkup = {
+        inline_keyboard: [
+          [
+            { text: '📊 Sotuvchi Boshqaruv Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
+          ],
+          [
+            { text: '➕ Yangi shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
+            { text: '📦 Jami buyurtmalar', web_app: { url: `${webAppUrl}/seller/orders` } },
+          ],
+          [
+            { text: '🔗 Telegram xabarnomani ulash', web_app: { url: `${webAppUrl}/seller/telegram` } },
+          ],
+        ],
+      };
+
+      await this.sendMessageWithMarkup(token, chatId, cabinetText, inlineMarkup);
+      await this.sendMessageWithMarkup(
+        token,
+        chatId,
+        'Qandolatchi kabineti (4 ta tugma) 👇',
+        sellerKeyboard
+      );
+    } catch (err: any) {
+      console.error('Error fetching seller cabinet menu for Telegram bot:', err);
+      await this.sendMessageWithMarkup(
+        token,
+        chatId,
+        `Qandolatchilar bo‘limi uchun saytni oching: ${webAppUrl}/sellers`,
+        sellerKeyboard
+      );
+    }
   }
 
   /**
@@ -1153,6 +1639,37 @@ export class TelegramBotRunner {
     return this.sendMessageWithMarkup(token, chatId, text, replyMarkup);
   }
 
+  /**
+   * Splits texts longer than Telegram's 4096-character message limit into clean chunks.
+   */
+  private static async sendLongMessageWithMarkup(
+    token: string,
+    chatId: number,
+    text: string,
+    replyMarkup?: any
+  ) {
+    const MAX_LEN = 3800;
+    if (text.length <= MAX_LEN) {
+      return this.sendMessageWithMarkup(token, chatId, text, replyMarkup);
+    }
+
+    const chunks: string[] = [];
+    let remaining = text;
+    while (remaining.length > MAX_LEN) {
+      let splitIdx = remaining.lastIndexOf('\n\n', MAX_LEN);
+      if (splitIdx < 1000) splitIdx = remaining.lastIndexOf('\n', MAX_LEN);
+      if (splitIdx < 500) splitIdx = MAX_LEN;
+      chunks.push(remaining.slice(0, splitIdx).trim());
+      remaining = remaining.slice(splitIdx).trim();
+    }
+    if (remaining) chunks.push(remaining);
+
+    for (let i = 0; i < chunks.length; i++) {
+      const isLast = i === chunks.length - 1;
+      await this.sendMessageWithMarkup(token, chatId, chunks[i], isLast ? replyMarkup : undefined);
+    }
+  }
+
   private static async sendMessageWithMarkup(token: string, chatId: number, text: string, replyMarkup?: any) {
     try {
       const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -1187,28 +1704,218 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Helper to send photo with caption & inline buttons
+   * Resolves image bytes directly from UploadedFile Postgres table, local disk, or data URI
+   * so uploaded site images ALWAYS deliver cleanly to Telegram (even from localhost/relative URLs).
    */
-  private static async sendPhoto(token: string, chatId: number, photoUrl: string, caption: string, replyMarkup?: any) {
-    try {
+  private static async resolveUploadedPhotoBytes(
+    rawUrl: string
+  ): Promise<{ buffer: Buffer; filename: string; mimeType: string } | null> {
+    if (!rawUrl) return null;
+
+    if (rawUrl.startsWith('data:image/')) {
+      const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (match) {
+        return {
+          mimeType: match[1],
+          buffer: Buffer.from(match[2], 'base64'),
+          filename: 'image.jpg',
+        };
+      }
+    }
+
+    const uploadMatch = rawUrl.match(/\/uploads\/([^/?#]+)/i);
+    if (uploadMatch) {
+      let filename = uploadMatch[1];
+      try {
+        filename = path.basename(decodeURIComponent(uploadMatch[1]));
+      } catch {
+        filename = path.basename(uploadMatch[1]);
+      }
+
+      try {
+        const stored = await prisma.uploadedFile.findUnique({ where: { filename } });
+        if (stored) {
+          return {
+            buffer: Buffer.from(stored.data),
+            filename: stored.filename,
+            mimeType: stored.mimeType || 'image/jpeg',
+          };
+        }
+      } catch {
+        // Ignore if database lookup unavailable
+      }
+
+      try {
+        const diskPath = path.join(uploadDir, filename);
+        const buf = await fs.promises.readFile(diskPath);
+        return { buffer: buf, filename, mimeType: 'image/jpeg' };
+      } catch {
+        // Continue to URL resolution
+      }
+    }
+
+    if (rawUrl.startsWith('/')) {
+      const rel = rawUrl.slice(1).split('?')[0];
+      const candidates = [
+        path.resolve(process.cwd(), 'public', rel),
+        path.resolve(process.cwd(), '../web/public', rel),
+        path.resolve(process.cwd(), 'apps/web/public', rel),
+      ];
+      for (const candidate of candidates) {
+        try {
+          const buf = await fs.promises.readFile(candidate);
+          return { buffer: buf, filename: path.basename(candidate), mimeType: 'image/jpeg' };
+        } catch {
+          // Try next path
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private static async uploadPhotoMultipart(
+    token: string,
+    chatId: number,
+    photo: { buffer: Buffer; filename: string; mimeType: string },
+    caption: string,
+    replyMarkup?: any
+  ): Promise<boolean> {
+    const attemptSend = async (useMarkdown: boolean) => {
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append('caption', useMarkdown ? caption : caption.replace(/[*_`]/g, ''));
+      if (useMarkdown) form.append('parse_mode', 'Markdown');
+      if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+      const blob = new Blob([new Uint8Array(photo.buffer)], { type: photo.mimeType || 'image/jpeg' });
+      form.append('photo', blob, photo.filename || 'image.jpg');
+
       const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          photo: photoUrl,
-          caption,
-          parse_mode: 'Markdown',
-          reply_markup: replyMarkup,
-        }),
+        body: form,
       });
-      const data = await res.json();
-      if (!data.ok) {
-        // Fallback to text message if photo fails to load
-        await this.sendMessageWithMarkup(token, chatId, caption, replyMarkup);
+      return res.json();
+    };
+
+    try {
+      const data = await attemptSend(true);
+      if (data.ok) return true;
+      if (String(data.description || '').includes('parse entities')) {
+        const plain = await attemptSend(false);
+        return Boolean(plain.ok);
       }
-    } catch (err: any) {
-      await this.sendMessageWithMarkup(token, chatId, caption, replyMarkup);
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Helper to send photo with caption (split cleanly at 1024-char limit) & inline buttons
+   */
+  private static async sendPhoto(
+    token: string,
+    chatId: number,
+    rawPhotoUrl: string,
+    fullCaption: string,
+    replyMarkup?: any
+  ) {
+    const CAPTION_LIMIT = 980;
+    let photoCaption = fullCaption;
+    let overflowText = '';
+
+    if (fullCaption.length > CAPTION_LIMIT) {
+      let cut = fullCaption.lastIndexOf('\n', CAPTION_LIMIT);
+      if (cut < 300) cut = CAPTION_LIMIT;
+      photoCaption = fullCaption.slice(0, cut).trim();
+      overflowText = fullCaption.slice(cut).trim();
+    }
+
+    const photoMarkup = overflowText ? undefined : replyMarkup;
+
+    try {
+      // 1. Prefer direct UploadedFile bytes / local disk bytes (works even for /uploads/... or localhost URLs)
+      const localBytes = await this.resolveUploadedPhotoBytes(rawPhotoUrl);
+      if (localBytes) {
+        const sent = await this.uploadPhotoMultipart(token, chatId, localBytes, photoCaption, photoMarkup);
+        if (sent) {
+          if (overflowText) {
+            await this.sendLongMessageWithMarkup(token, chatId, overflowText, replyMarkup);
+          }
+          return;
+        }
+      }
+
+      // 2. Otherwise normalize relative URL -> public HTTPS URL and ask Telegram to fetch
+      const targetUrl =
+        rawPhotoUrl.startsWith('http://') || rawPhotoUrl.startsWith('https://')
+          ? rawPhotoUrl
+          : `${this.getWebAppBaseUrl()}${rawPhotoUrl.startsWith('/') ? '' : '/'}${rawPhotoUrl}`;
+
+      if (!targetUrl.includes('localhost') && !targetUrl.includes('127.0.0.1')) {
+        const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            photo: targetUrl,
+            caption: photoCaption,
+            parse_mode: 'Markdown',
+            reply_markup: photoMarkup,
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (overflowText) {
+            await this.sendLongMessageWithMarkup(token, chatId, overflowText, replyMarkup);
+          }
+          return;
+        }
+        if (String(data.description || '').includes('parse entities')) {
+          const retryRes = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              photo: targetUrl,
+              caption: photoCaption.replace(/[*_`]/g, ''),
+              reply_markup: photoMarkup,
+            }),
+          });
+          const retryData = await retryRes.json();
+          if (retryData.ok) {
+            if (overflowText) {
+              await this.sendLongMessageWithMarkup(token, chatId, overflowText, replyMarkup);
+            }
+            return;
+          }
+        }
+      }
+
+      // 3. Last resort: download via server fetch and upload multipart
+      const imgRes = await fetch(targetUrl);
+      if (imgRes.ok) {
+        const arrBuf = await imgRes.arrayBuffer();
+        const mime = imgRes.headers.get('content-type') || 'image/jpeg';
+        const uploaded = await this.uploadPhotoMultipart(
+          token,
+          chatId,
+          { buffer: Buffer.from(arrBuf), filename: 'image.jpg', mimeType: mime },
+          photoCaption,
+          photoMarkup
+        );
+        if (uploaded) {
+          if (overflowText) {
+            await this.sendLongMessageWithMarkup(token, chatId, overflowText, replyMarkup);
+          }
+          return;
+        }
+      }
+
+      // Fallback to text card if image cannot be fetched at all
+      await this.sendLongMessageWithMarkup(token, chatId, fullCaption, replyMarkup);
+    } catch {
+      await this.sendLongMessageWithMarkup(token, chatId, fullCaption, replyMarkup);
     }
   }
 

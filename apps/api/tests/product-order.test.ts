@@ -376,4 +376,233 @@ describe('SweetMarket Product, Order & Telegram Tests', () => {
     txSpy.mockRestore();
     fetchSpy.mockRestore();
   });
+
+  it('should send uploaded product photo bytes and complete site details on Shirinliklar button', async () => {
+    const prodSpy = vi.spyOn(prisma.product, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'prod-cake-1',
+        name: 'Napoleon Tort',
+        price: 220000,
+        currency: 'UZS',
+        preparationTimeHours: 6,
+        portionSize: '8 kishi',
+        weightGrams: 1200,
+        minimumQuantity: 1,
+        availabilityStatus: 'AVAILABLE',
+        ratingAverage: 4.9,
+        ratingCount: 12,
+        description: 'Uy sharoitida tabiiy sariyog‘ bilan pishirilgan Napoleon torti.',
+        category: { name: 'Tortlar' },
+        ingredients: [
+          { name: 'Sariyog‘', isAllergen: false },
+          { name: 'Sut', isAllergen: true },
+        ],
+        images: [{ url: 'http://localhost:4000/uploads/napoleon.jpg' }],
+        seller: {
+          id: 'sel-1',
+          slug: 'azizov-cakes',
+          storeName: 'Azizov Cakes',
+          city: 'Tashkent',
+          serviceArea: 'Chilonzor',
+          showPublicPhone: true,
+          publicPhone: '+998901234567',
+        },
+      } as any,
+    ]);
+
+    const uploadSpy = vi.spyOn(prisma.uploadedFile, 'findUnique').mockResolvedValueOnce({
+      filename: 'napoleon.jpg',
+      mimeType: 'image/jpeg',
+      data: Buffer.from([0xff, 0xd8, 0xff]),
+    } as any);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 3001,
+      message: {
+        message_id: 10,
+        chat: { id: 909 },
+        from: { id: 909, is_bot: false, first_name: 'Madina' },
+        date: 1,
+        text: '🍰 Shirinliklar',
+      },
+    });
+
+    const photoCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('/sendPhoto'));
+    expect(photoCall).toBeDefined();
+    expect(uploadSpy).toHaveBeenCalledWith({ where: { filename: 'napoleon.jpg' } });
+    const form = (photoCall![1] as any).body as FormData;
+    const caption = String(form.get('caption'));
+    expect(caption).toContain('Napoleon Tort');
+    expect(caption).toContain('Tortlar');
+    expect(caption).toContain('220');
+    expect(caption).toContain('8 kishi');
+    expect(caption).toContain('1200 g');
+    expect(caption).toContain('Sariyog');
+    expect(caption).toContain('+998901234567');
+
+    prodSpy.mockRestore();
+    uploadSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should filter sweets by typed min-max price range sorted lowest to highest', async () => {
+    const prodSpy = vi.spyOn(prisma.product, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'p-10',
+        name: 'Ekler',
+        price: 120000,
+        currency: 'UZS',
+        preparationTimeHours: 2,
+        description: 'Yumshoq ekler',
+        availabilityStatus: 'AVAILABLE',
+        images: [],
+        ingredients: [],
+        category: { name: 'Pishiriqlar' },
+        seller: { id: 'sel-1', storeName: 'SweetHome' },
+      } as any,
+    ]);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 3002,
+      message: {
+        message_id: 11,
+        chat: { id: 909 },
+        from: { id: 909, is_bot: false, first_name: 'Madina' },
+        date: 1,
+        text: '100000 - 200000',
+      },
+    });
+
+    expect(prodSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          price: { gte: 100000, lte: 200000 },
+        }),
+        orderBy: { price: 'asc' },
+      })
+    );
+
+    const bodies = fetchSpy.mock.calls.map(([, init]) => JSON.parse((init as any).body));
+    expect(bodies.some((b) => String(b.text || '').includes('Ekler'))).toBe(true);
+
+    prodSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should list all bakeries with uploaded photos and details on Qandolatchi kabineti, and orders on Buyurtmalarim', async () => {
+    const sellersSpy = vi.spyOn(prisma.sellerProfile, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'sel-1',
+        slug: 'malika-sweets',
+        storeName: 'Malika Sweets',
+        approvalStatus: 'APPROVED',
+        ratingAverage: 4.8,
+        ratingCount: 5,
+        city: 'Tashkent',
+        district: 'Mirzo Ulugbek',
+        serviceArea: 'Toshkent bo‘ylab',
+        address: 'Buyuk Ipak Yoli 12',
+        showPublicPhone: true,
+        publicPhone: '+998907778899',
+        description: 'Barcha turdagi uy tortlari.',
+        logoUrl: '/uploads/malika-logo.jpg',
+        coverImageUrl: null,
+        user: { firstName: 'Malika', lastName: 'Karimova', phone: '+998907778899' },
+        products: [{ id: 'p-1', name: 'Medovik', price: 180000, currency: 'UZS', images: [] }],
+        _count: { products: 4, orders: 9 },
+      } as any,
+    ]);
+    const mySellerSpy = vi.spyOn(prisma.sellerProfile, 'findFirst').mockResolvedValue(null);
+    const uploadSpy = vi.spyOn(prisma.uploadedFile, 'findUnique').mockResolvedValue({
+      filename: 'malika-logo.jpg',
+      mimeType: 'image/jpeg',
+      data: Buffer.from([0xff, 0xd8, 0xff]),
+    } as any);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 3003,
+      message: {
+        message_id: 12,
+        chat: { id: 909 },
+        from: { id: 909, is_bot: false, first_name: 'Madina' },
+        date: 1,
+        text: '👨‍🍳 Qandolatchi kabineti',
+      },
+    });
+
+    const sellerPhotoCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('/sendPhoto'));
+    expect(sellerPhotoCall).toBeDefined();
+    const sellerCaption = String(((sellerPhotoCall![1] as any).body as FormData).get('caption'));
+    expect(sellerCaption).toContain('Malika Sweets');
+    expect(sellerCaption).toContain('Buyuk Ipak Yoli 12');
+    expect(sellerCaption).toContain('+998907778899');
+    expect(sellerCaption).toContain('Medovik');
+
+    fetchSpy.mockClear();
+    const userFindSpy = vi.spyOn(prisma.user, 'findMany').mockResolvedValueOnce([{ id: 'u-cust-1', firstName: 'Madina' } as any]);
+    const orderFindSpy = vi.spyOn(prisma.order, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'ord-55',
+        orderNumber: 'SM-2612-0055',
+        sellerId: 'sel-1',
+        status: 'OUT_FOR_DELIVERY',
+        customerName: 'Madina',
+        customerPhone: '+998901112233',
+        requestedDate: new Date('2026-12-02'),
+        requestedTime: '14:00 - 16:00',
+        deliveryType: 'DELIVERY',
+        deliveryAddress: 'Yunusobod 4',
+        total: 205000,
+        currency: 'UZS',
+        trackingUrl: 'https://go.yandex/track/55',
+        seller: { storeName: 'Malika Sweets', publicPhone: '+998907778899', logoUrl: '/uploads/malika-logo.jpg' },
+        items: [
+          {
+            productNameSnapshot: 'Medovik',
+            productImageSnapshot: '/uploads/malika-logo.jpg',
+            unitPriceSnapshot: 180000,
+            quantity: 1,
+            lineTotal: 180000,
+          },
+        ],
+      } as any,
+    ]);
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 3004,
+      message: {
+        message_id: 13,
+        chat: { id: 909 },
+        from: { id: 909, is_bot: false, first_name: 'Madina' },
+        date: 1,
+        text: '📦 Buyurtmalarim',
+      },
+    });
+
+    const ordPhotoCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('/sendPhoto'));
+    expect(ordPhotoCall).toBeDefined();
+    const ordCaption = String(((ordPhotoCall![1] as any).body as FormData).get('caption'));
+    expect(ordCaption).toContain('SM-2612-0055');
+    expect(ordCaption).toContain('Malika Sweets');
+    expect(ordCaption).toContain('Yunusobod 4');
+    expect(ordCaption).toContain('https://go.yandex/track/55');
+
+    sellersSpy.mockRestore();
+    mySellerSpy.mockRestore();
+    uploadSpy.mockRestore();
+    userFindSpy.mockRestore();
+    orderFindSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
 });
