@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Phone, Mail, MapPin, Heart } from 'lucide-react';
+import { Phone, Mail, MapPin, Heart, Send } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { BrandLogo } from '../ui/brand-logo';
@@ -93,6 +93,17 @@ export const Footer: React.FC = () => {
               <li className="flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-[#E85D8E] flex-shrink-0" />
                 <span>Tashkent, Uzbekistan</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <Send className="w-4 h-4 text-[#229ED9] flex-shrink-0" />
+                <a
+                  href="https://t.me/sweet_candy_uz_bot"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-[#229ED9] font-semibold transition-colors"
+                >
+                  @sweet_candy_uz_bot
+                </a>
               </li>
             </ul>
           </div>
