@@ -33,7 +33,7 @@ export class AdminService {
       suspendedSellers,
       totalProducts,
       activeProducts,
-      orders,
+      orderGroups,
       recentUsers,
       recentOrders,
       recentAuditLogs,
@@ -46,7 +46,11 @@ export class AdminService {
       prisma.sellerProfile.count({ where: { approvalStatus: 'SUSPENDED' } }),
       prisma.product.count(),
       prisma.product.count({ where: { availabilityStatus: 'AVAILABLE', isHiddenByAdmin: false } }),
-      prisma.order.findMany({ select: { status: true, total: true } }),
+      prisma.order.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+        _sum: { total: true },
+      }),
       prisma.user.findMany({
         take: 5,
         orderBy: { createdAt: 'desc' },
@@ -69,13 +73,23 @@ export class AdminService {
       }),
     ]);
 
-    const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) => o.status === 'PENDING').length;
-    const completedOrders = orders.filter((o) => o.status === 'COMPLETED').length;
-    const cancelledOrders = orders.filter((o) => o.status === 'CANCELLED' || o.status === 'REJECTED').length;
-    const totalRevenue = orders
-      .filter((o) => o.status === 'COMPLETED')
-      .reduce((sum, o) => sum + Number(o.total), 0);
+    let totalOrders = 0;
+    let pendingOrders = 0;
+    let completedOrders = 0;
+    let cancelledOrders = 0;
+    let totalRevenue = 0;
+
+    for (const group of orderGroups) {
+      const count = group._count._all;
+      totalOrders += count;
+      if (group.status === 'PENDING') pendingOrders += count;
+      else if (group.status === 'COMPLETED') {
+        completedOrders += count;
+        totalRevenue += Number(group._sum.total || 0);
+      } else if (group.status === 'CANCELLED' || group.status === 'REJECTED') {
+        cancelledOrders += count;
+      }
+    }
 
     return {
       users: {

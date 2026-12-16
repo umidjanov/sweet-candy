@@ -1,12 +1,22 @@
 import { Response } from 'express';
 
-if (!(BigInt.prototype as any).toJSON) {
-  (BigInt.prototype as any).toJSON = function () {
-    return this.toString();
-  };
+declare global {
+  interface BigInt {
+    toJSON?: () => string;
+  }
 }
 
-export interface ApiResponse<T = any> {
+export function ensureBigIntJsonSerialization(): void {
+  if (!BigInt.prototype.toJSON) {
+    BigInt.prototype.toJSON = function (this: bigint) {
+      return this.toString();
+    };
+  }
+}
+
+ensureBigIntJsonSerialization();
+
+export interface ApiResponse<T = unknown> {
   success: boolean;
   data?: T;
   message?: string;
@@ -15,12 +25,12 @@ export interface ApiResponse<T = any> {
     limit?: number;
     total?: number;
     totalPages?: number;
-    [key: string]: any;
+    [key: string]: unknown;
   };
   error?: {
     code: string;
     message: string;
-    details?: any;
+    details?: unknown;
   };
 }
 
@@ -45,7 +55,7 @@ export function sendError(
   message: string,
   statusCode = 400,
   code = 'BAD_REQUEST',
-  details?: any
+  details?: unknown
 ): Response {
   const isDbMissing = String(message || '').includes('Environment variable not found: DATABASE_URL');
   const finalStatus = isDbMissing ? 503 : statusCode;
@@ -59,7 +69,7 @@ export function sendError(
     error: {
       code: finalCode,
       message: finalMessage,
-      ...(details && { details }),
+      ...(details !== undefined ? { details } : {}),
     },
   };
   return res.status(finalStatus).json(payload);

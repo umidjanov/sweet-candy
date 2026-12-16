@@ -4,6 +4,28 @@ import { sendError } from '../utils/response';
 import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 
+async function resolveRequestUser(token: string) {
+  const decoded = verifyAccessToken(token);
+  const user = await prisma.user.findUnique({
+    where: { id: decoded.userId },
+    include: { sellerProfile: true },
+  });
+
+  if (!user) return null;
+
+  return {
+    status: user.status,
+    reqUser: {
+      userId: user.id,
+      phone: user.phone,
+      role: user.role,
+      status: user.status,
+      sellerId: user.sellerProfile?.id,
+      email: user.email,
+    },
+  };
+}
+
 export async function authenticate(req: Request, res: Response, next: NextFunction) {
   try {
     const authHeader = req.headers.authorization;
@@ -12,34 +34,20 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded = verifyAccessToken(token);
+    const resolved = await resolveRequestUser(token);
 
-    // Verify user is still active in database
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.userId },
-      include: { sellerProfile: true },
-    });
-
-    if (!user) {
+    if (!resolved) {
       return sendError(res, 'User account not found', 401, 'USER_NOT_FOUND');
     }
 
-    if (user.status === 'SUSPENDED') {
+    if (resolved.status === 'SUSPENDED') {
       return sendError(res, 'Account has been suspended. Please contact support.', 403, 'ACCOUNT_SUSPENDED');
     }
 
-    req.user = {
-      userId: user.id,
-      phone: user.phone,
-      role: user.role,
-      status: user.status,
-      sellerId: user.sellerProfile?.id,
-      email: user.email,
-    };
-
+    req.user = resolved.reqUser;
     next();
-  } catch (error: any) {
-    if (error.name === 'TokenExpiredError') {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'TokenExpiredError') {
       return sendError(res, 'Token expired. Please refresh your session.', 401, 'TOKEN_EXPIRED');
     }
     return sendError(res, 'Invalid authentication token', 401, 'INVALID_TOKEN');
@@ -73,21 +81,10 @@ export async function optionalAuth(req: Request, res: Response, next: NextFuncti
 
   try {
     const token = authHeader.split(' ')[1];
-    const decoded = verifyAccessToken(token);
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.userId },
-      include: { sellerProfile: true },
-    });
+    const resolved = await resolveRequestUser(token);
 
-    if (user && user.status !== 'SUSPENDED') {
-      req.user = {
-        userId: user.id,
-        phone: user.phone,
-        role: user.role,
-        status: user.status,
-        sellerId: user.sellerProfile?.id,
-        email: user.email,
-      };
+    if (resolved && resolved.status !== 'SUSPENDED') {
+      req.user = resolved.reqUser;
     }
   } catch {
     // Ignore invalid tokens for optional auth

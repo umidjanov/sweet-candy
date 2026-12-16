@@ -3,6 +3,19 @@ import { generateOrderNumber } from '../utils/order-number';
 import { TelegramService } from '../integrations/telegram/telegram.service';
 import { DeliveryType, OrderStatus, Prisma } from '@prisma/client';
 
+const STANDARD_DELIVERY_FEE_UZS = 25000;
+
+const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  PENDING: ['ACCEPTED', 'REJECTED', 'CANCELLED'],
+  ACCEPTED: ['PREPARING', 'READY', 'REJECTED', 'CANCELLED'],
+  PREPARING: ['READY', 'COMPLETED', 'REJECTED', 'CANCELLED'],
+  READY: ['OUT_FOR_DELIVERY', 'COMPLETED', 'REJECTED', 'CANCELLED'],
+  OUT_FOR_DELIVERY: ['OUT_FOR_DELIVERY', 'COMPLETED'],
+  COMPLETED: [],
+  REJECTED: [],
+  CANCELLED: [],
+};
+
 export class OrderService {
   /**
    * Places an order for a specific seller
@@ -31,11 +44,16 @@ export class OrderService {
       throw new Error('This bakery is currently unavailable to accept orders.');
     }
 
-    // 2. Fetch and validate all products
-    const productIds = data.items.map((i) => i.productId);
+    // 2. Deduplicate and merge duplicate product lines before fetching
+    const mergedQuantities = new Map<string, number>();
+    for (const item of data.items) {
+      mergedQuantities.set(item.productId, (mergedQuantities.get(item.productId) || 0) + item.quantity);
+    }
+    const uniqueProductIds = Array.from(mergedQuantities.keys());
+
     const dbProducts = await prisma.product.findMany({
       where: {
-        id: { in: productIds },
+        id: { in: uniqueProductIds },
         sellerId: data.sellerId,
         isHiddenByAdmin: false,
       },
@@ -44,7 +62,7 @@ export class OrderService {
       },
     });
 
-    if (dbProducts.length !== productIds.length) {
+    if (dbProducts.length !== uniqueProductIds.length) {
       throw new Error('One or more selected products are invalid or do not belong to this seller.');
     }
 
@@ -52,12 +70,12 @@ export class OrderService {
 
     // 3. Compute price snapshots
     let subtotal = new Prisma.Decimal(0);
-    const orderItemsData: any[] = [];
+    const orderItemsData: Prisma.OrderItemCreateWithoutOrderInput[] = [];
 
     let isPreOrder = false;
 
-    for (const item of data.items) {
-      const prod = productMap.get(item.productId);
+    for (const [productId, quantity] of Array.from(mergedQuantities.entries())) {
+      const prod = productMap.get(productId);
       if (!prod) continue;
 
       if (prod.availabilityStatus === 'UNAVAILABLE') {
@@ -68,28 +86,29 @@ export class OrderService {
         isPreOrder = true;
       }
 
-      if (item.quantity < prod.minimumQuantity) {
+      if (quantity < prod.minimumQuantity) {
         throw new Error(`Minimum order quantity for "${prod.name}" is ${prod.minimumQuantity}.`);
       }
 
       const unitPrice = new Prisma.Decimal(prod.price);
-      const lineTotal = unitPrice.mul(item.quantity);
+      const lineTotal = unitPrice.mul(quantity);
       subtotal = subtotal.add(lineTotal);
 
       const coverImage = prod.images[0]?.url || null;
 
       orderItemsData.push({
-        productId: prod.id,
+        product: { connect: { id: prod.id } },
         productNameSnapshot: prod.name,
         productImageSnapshot: coverImage,
         unitPriceSnapshot: unitPrice,
-        quantity: item.quantity,
-        lineTotal: lineTotal,
+        quantity,
+        lineTotal,
       });
     }
 
     // Delivery fee logic
-    const deliveryFee = data.deliveryType === 'DELIVERY' ? new Prisma.Decimal(25000) : new Prisma.Decimal(0); // 25,000 UZS standard delivery fee
+    const deliveryFee =
+      data.deliveryType === 'DELIVERY' ? new Prisma.Decimal(STANDARD_DELIVERY_FEE_UZS) : new Prisma.Decimal(0);
     const total = subtotal.add(deliveryFee);
     const orderNumber = generateOrderNumber();
 
@@ -222,12 +241,12 @@ export class OrderService {
       throw new Error('Order not found');
     }
 
-    // Role boundary checks
-    if (role === 'CUSTOMER' && order.customerId !== userId) {
-      throw new Error('Unauthorized to view this order');
-    }
+    // Role boundary checks (allow sellers/admins to view orders they placed as customers too)
+    const isCustomerOwner = order.customerId === userId;
+    const isSellerOwner = role === 'SELLER' && Boolean(sellerId) && order.sellerId === sellerId;
+    const isAdmin = role === 'ADMIN';
 
-    if (role === 'SELLER' && order.sellerId !== sellerId) {
+    if (!isCustomerOwner && !isSellerOwner && !isAdmin) {
       throw new Error('Unauthorized to view this order');
     }
 
@@ -285,6 +304,11 @@ export class OrderService {
       } catch {
         throw new Error("Yandex havolasi to'g'ri http:// yoki https:// formatida bo'lishi kerak.");
       }
+    }
+
+    const allowedNext = ALLOWED_STATUS_TRANSITIONS[previousStatus] || [];
+    if (!allowedNext.includes(newStatus)) {
+      throw new Error(`Invalid order status transition from "${previousStatus}" to "${newStatus}".`);
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -347,7 +371,7 @@ export class OrderService {
       await tx.notification.create({
         data: {
           userId: ord.customerId,
-          type: newStatus === 'OUT_FOR_DELIVERY' ? 'ORDER_READY' : 'ORDER_READY',
+          type: 'ORDER_READY',
           title,
           message,
           linkUrl: `/account/orders/${ord.id}`,

@@ -11,10 +11,17 @@ import { useAuth } from '@/lib/auth-context';
 import { useTranslation } from '@/lib/i18n';
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher';
 
+function getSafeRedirect(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
+    return '/';
+  }
+  return raw;
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirect = searchParams?.get('redirect') || '/';
+  const redirect = getSafeRedirect(searchParams?.get('redirect'));
   const isExpired = searchParams?.get('expired') === '1';
 
   const { login } = useAuth();
@@ -40,8 +47,8 @@ function LoginForm() {
       } else {
         router.push(redirect);
       }
-    } catch (err: any) {
-      setError(err.message || 'Invalid phone number or password');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Invalid phone number or password');
     } finally {
       setLoading(false);
     }

@@ -26,10 +26,10 @@ function getApiBase(): string {
 
 export class ApiError extends Error {
   code?: string;
-  details?: any;
+  details?: unknown;
   status: number;
 
-  constructor(message: string, status: number, code?: string, details?: any) {
+  constructor(message: string, status: number, code?: string, details?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -67,7 +67,8 @@ export async function apiClient<T = any>(
       headers,
       credentials: 'include',
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : '';
     const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
     if (isHttps && url.includes('localhost:4000')) {
       throw new ApiError(
@@ -77,9 +78,9 @@ export async function apiClient<T = any>(
       );
     }
     throw new ApiError(
-      err?.message === 'Load failed' || err?.message === 'Failed to fetch'
+      errMsg === 'Load failed' || errMsg === 'Failed to fetch'
         ? 'Server bilan aloqa o‘rnatib bo‘lmadi. Internet yoki backend ulanishini tekshiring.'
-        : err?.message || 'Serverga ulanishda xatolik',
+        : errMsg || 'Serverga ulanishda xatolik',
       0,
       'NETWORK_ERROR'
     );

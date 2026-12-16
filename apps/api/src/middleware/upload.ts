@@ -1,7 +1,19 @@
+import { Request } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { env } from '../config/env';
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+]);
 
 export const uploadDir = process.env.VERCEL
   ? path.join('/tmp', 'uploads')
@@ -16,14 +28,15 @@ try {
 }
 
 const fileFilter = (
-  _req: any,
+  _req: Request,
   file: Express.Multer.File,
   cb: multer.FileFilterCallback
 ) => {
-  if (file.mimetype && file.mimetype.startsWith('image/')) {
+  const mime = file.mimetype?.toLowerCase();
+  if (mime && ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Please select an image file (JPEG, PNG, WebP, HEIC, etc.).'));
+    cb(new Error('Invalid file type. Please select a raster image file (JPEG, PNG, WebP, GIF, AVIF, HEIC).'));
   }
 };
 

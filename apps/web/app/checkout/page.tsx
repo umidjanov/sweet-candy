@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, formatLocalDateInput, STANDARD_DELIVERY_FEE_UZS } from '@/lib/utils';
 import { useCart } from '@/lib/cart-context';
 import { useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
@@ -22,7 +22,7 @@ import { useTelegram } from '@/components/telegram/telegram-provider';
 function getTomorrowIsoDate() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  return tomorrow.toISOString().split('T')[0];
+  return formatLocalDateInput(tomorrow);
 }
 
 export default function CheckoutPage() {
@@ -30,7 +30,7 @@ export default function CheckoutPage() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { t } = useTranslation();
   const { triggerHaptic } = useTelegram();
-  const { groupedBySeller, clearCart, isLoading: cartLoading } = useCart();
+  const { groupedBySeller, removeFromCart, clearCart, isLoading: cartLoading } = useCart();
 
   const minDate = getTomorrowIsoDate();
   const [deliveryType, setDeliveryType] = useState<'DELIVERY' | 'PICKUP'>('DELIVERY');
@@ -54,7 +54,7 @@ export default function CheckoutPage() {
   const c = t.checkout;
 
   // Delivery fee per seller order (25,000 UZS)
-  const deliveryFeePerSeller = deliveryType === 'DELIVERY' ? 25000 : 0;
+  const deliveryFeePerSeller = deliveryType === 'DELIVERY' ? STANDARD_DELIVERY_FEE_UZS : 0;
   const totalDeliveryFee = deliveryFeePerSeller * groupedBySeller.length;
 
   const itemsSubtotal = groupedBySeller.reduce((sum, g) => sum + g.subtotal, 0);
@@ -100,6 +100,7 @@ export default function CheckoutPage() {
     }
 
     setLoading(true);
+    const completedItemIds: string[] = [];
 
     try {
       for (const group of groupedBySeller) {
@@ -120,6 +121,7 @@ export default function CheckoutPage() {
             customerMessage: customerMessage.trim() || undefined,
           }),
         });
+        completedItemIds.push(...group.items.map((i) => i.id));
       }
 
       try {
@@ -129,9 +131,13 @@ export default function CheckoutPage() {
       }
       triggerHaptic('light');
       router.push('/account/orders?success=true');
-    } catch (err: any) {
+    } catch (err: unknown) {
+      // Remove items from already-submitted seller orders so retrying doesn't duplicate them
+      if (completedItemIds.length > 0) {
+        await Promise.allSettled(completedItemIds.map((itemId) => removeFromCart(itemId)));
+      }
       triggerHaptic('heavy');
-      setError(err.message || c.errPlaceOrder);
+      setError(err instanceof Error ? err.message : c.errPlaceOrder);
     } finally {
       setLoading(false);
     }

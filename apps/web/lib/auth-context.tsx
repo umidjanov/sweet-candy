@@ -30,6 +30,24 @@ export interface User {
   };
 }
 
+export interface CustomerRegisterData {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email?: string;
+  password: string;
+  confirmPassword: string;
+}
+
+export interface SellerRegisterData extends CustomerRegisterData {
+  storeName: string;
+  description: string;
+  address: string;
+  city?: string;
+  serviceArea: string;
+  publicPhone?: string;
+}
+
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
@@ -38,8 +56,8 @@ interface AuthContextType {
   isSeller: boolean;
   isAdmin: boolean;
   login: (phone: string, pass: string) => Promise<User>;
-  registerCustomer: (data: any) => Promise<User>;
-  registerSeller: (data: any) => Promise<User>;
+  registerCustomer: (data: CustomerRegisterData) => Promise<User>;
+  registerSeller: (data: SellerRegisterData) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -144,7 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
-  const registerCustomer = async (data: any) => {
+  const registerCustomer = async (data: CustomerRegisterData) => {
     const res = await apiClient<{ user: User; accessToken: string }>('/auth/register/customer', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -156,7 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   };
 
-  const registerSeller = async (data: any) => {
+  const registerSeller = async (data: SellerRegisterData) => {
     const res = await apiClient<{ user: User; accessToken: string }>('/auth/register/seller', {
       method: 'POST',
       body: JSON.stringify(data),

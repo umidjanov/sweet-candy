@@ -30,7 +30,7 @@ export class TelegramService {
     const sig = crypto
       .createHmac('sha256', env.JWT_ACCESS_SECRET)
       .update(base)
-      .digest('base64url')
+      .digest('hex')
       .slice(0, 16);
     const token = `${base}_${sig}`;
     const botUrl = `https://t.me/${this.getBotUsername()}?start=${token}`;
@@ -39,8 +39,9 @@ export class TelegramService {
 
   static verifyCustomerLinkToken(token: string): string | null {
     const parts = token.trim().split('_');
-    if (parts.length !== 4 || parts[0] !== 'c') return null;
-    const [, cleanId, expStr, sig] = parts;
+    if (parts.length < 4 || parts[0] !== 'c') return null;
+    const [, cleanId, expStr] = parts;
+    const sig = parts.slice(3).join('_');
     if (!cleanId || !expStr || !sig) return null;
 
     const expSec = parseInt(expStr, 36);
@@ -49,15 +50,20 @@ export class TelegramService {
     }
 
     const base = `c_${cleanId}_${expStr}`;
-    const expectedSig = crypto
+    const hmac = crypto.createHmac('sha256', env.JWT_ACCESS_SECRET).update(base);
+    const expectedHex = hmac.digest('hex').slice(0, 16);
+    const expectedB64 = crypto
       .createHmac('sha256', env.JWT_ACCESS_SECRET)
       .update(base)
       .digest('base64url')
       .slice(0, 16);
 
     const a = Buffer.from(sig);
-    const b = Buffer.from(expectedSig);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    const matchesHex =
+      a.length === expectedHex.length && crypto.timingSafeEqual(a, Buffer.from(expectedHex));
+    const matchesB64 =
+      a.length === expectedB64.length && crypto.timingSafeEqual(a, Buffer.from(expectedB64));
+    if (!matchesHex && !matchesB64) {
       return null;
     }
 

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { TelegramService } from '../integrations/telegram/telegram.service';
 import { TelegramBotRunner } from '../integrations/telegram/telegram-bot.runner';
@@ -105,6 +106,20 @@ export class TelegramController {
    */
   static async handleWebhook(req: Request, res: Response, _next: NextFunction) {
     try {
+      const configuredSecret = process.env.TELEGRAM_WEBHOOK_SECRET || env.TELEGRAM_WEBHOOK_SECRET;
+      if (configuredSecret) {
+        const headerVal =
+          typeof req.get === 'function'
+            ? req.get('x-telegram-bot-api-secret-token')
+            : req.headers?.['x-telegram-bot-api-secret-token'];
+        const provided = typeof headerVal === 'string' ? headerVal : '';
+        const a = Buffer.from(provided);
+        const b = Buffer.from(configuredSecret);
+        if (a.length === 0 || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return res.status(401).json({ ok: false, error: 'Unauthorized webhook request' });
+        }
+      }
+
       const update = req.body;
       const token = process.env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_BOT_TOKEN;
 
@@ -136,14 +151,8 @@ export class TelegramController {
   /**
    * Syncs/registers Telegram Webhook, slash commands, and Web App menu button for the active cloud origin.
    */
-  static async syncWebhook(req: Request, res: Response) {
-    const forwardedProto = req.get('x-forwarded-proto');
-    const host = req.get('x-forwarded-host') || req.get('host');
-    const origin =
-      host && !host.includes('localhost') && !host.includes('127.0.0.1')
-        ? `${forwardedProto || 'https'}://${host}`
-        : getPublicApiOrigin();
-
+  static async syncWebhook(_req: Request, res: Response) {
+    const origin = getPublicApiOrigin();
     const result = await TelegramBotRunner.ensureWebhook(origin, true);
     return sendSuccess(res, result, result.message, result.ok ? 200 : 400);
   }

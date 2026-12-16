@@ -1,8 +1,9 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
 export class SellerService {
   static async getApprovedSellers(params?: { city?: string; search?: string }) {
-    const where: any = {
+    const where: Prisma.SellerProfileWhereInput = {
       approvalStatus: 'APPROVED',
       user: { status: 'ACTIVE' },
     };
@@ -104,29 +105,40 @@ export class SellerService {
   }
 
   static async setAvailability(sellerId: string, schedule: { dayOfWeek: number; isOpen: boolean; openTime: string; closeTime: string }[]) {
-    await prisma.sellerAvailability.deleteMany({ where: { sellerId } });
+    return prisma.$transaction(async (tx) => {
+      await tx.sellerAvailability.deleteMany({ where: { sellerId } });
 
-    return prisma.sellerAvailability.createMany({
-      data: schedule.map((item) => ({
-        sellerId,
-        dayOfWeek: item.dayOfWeek,
-        isOpen: item.isOpen,
-        openTime: item.openTime,
-        closeTime: item.closeTime,
-      })),
+      return tx.sellerAvailability.createMany({
+        data: schedule.map((item) => ({
+          sellerId,
+          dayOfWeek: item.dayOfWeek,
+          isOpen: item.isOpen,
+          openTime: item.openTime,
+          closeTime: item.closeTime,
+        })),
+      });
     });
   }
 
   static async getSellerAnalytics(sellerId: string) {
-    const [orders, products] = await Promise.all([
-      prisma.order.findMany({
+    const twelveMonthsAgo = new Date();
+    twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
+
+    const [statusGroups, recentOrders, products] = await Promise.all([
+      prisma.order.groupBy({
+        by: ['status'],
         where: { sellerId },
+        _count: { _all: true },
+        _sum: { total: true },
+      }),
+      prisma.order.findMany({
+        where: { sellerId, createdAt: { gte: twelveMonthsAgo } },
         select: {
-          id: true,
           status: true,
           total: true,
           createdAt: true,
         },
+        orderBy: { createdAt: 'asc' },
       }),
       prisma.product.findMany({
         where: { sellerId },
@@ -140,22 +152,32 @@ export class SellerService {
       }),
     ]);
 
-    const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) => o.status === 'PENDING').length;
-    const acceptedOrders = orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'PREPARING').length;
-    const completedOrders = orders.filter((o) => o.status === 'COMPLETED').length;
-    const cancelledOrders = orders.filter((o) => o.status === 'CANCELLED' || o.status === 'REJECTED').length;
+    let totalOrders = 0;
+    let pendingOrders = 0;
+    let acceptedOrders = 0;
+    let completedOrders = 0;
+    let cancelledOrders = 0;
+    let totalSales = 0;
 
-    const totalSales = orders
-      .filter((o) => o.status === 'COMPLETED')
-      .reduce((sum, o) => sum + Number(o.total), 0);
+    for (const group of statusGroups) {
+      const count = group._count._all;
+      totalOrders += count;
+      if (group.status === 'PENDING') pendingOrders += count;
+      else if (group.status === 'ACCEPTED' || group.status === 'PREPARING') acceptedOrders += count;
+      else if (group.status === 'COMPLETED') {
+        completedOrders += count;
+        totalSales += Number(group._sum.total || 0);
+      } else if (group.status === 'CANCELLED' || group.status === 'REJECTED') {
+        cancelledOrders += count;
+      }
+    }
 
     const activeProducts = products.filter((p) => p.availabilityStatus === 'AVAILABLE').length;
     const totalViews = products.reduce((sum, p) => sum + p.viewsCount, 0);
 
-    // Monthly orders data for Recharts
+    // Monthly orders data for Recharts (bounded to trailing 12 months)
     const monthlyDataMap: Record<string, { month: string; orders: number; revenue: number }> = {};
-    for (const ord of orders) {
+    for (const ord of recentOrders) {
       const monthKey = new Date(ord.createdAt).toLocaleDateString('en-US', { month: 'short' });
       if (!monthlyDataMap[monthKey]) {
         monthlyDataMap[monthKey] = { month: monthKey, orders: 0, revenue: 0 };

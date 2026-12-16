@@ -75,6 +75,10 @@ export class CartService {
   }
 
   static async addItem(userId: string, productId: string, quantity = 1) {
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new Error('Quantity must be a positive integer');
+    }
+
     let cart = await prisma.cart.findUnique({ where: { userId } });
     if (!cart) {
       cart = await prisma.cart.create({ data: { userId } });
@@ -94,10 +98,15 @@ export class CartService {
       },
     });
 
+    const targetQuantity = existing ? existing.quantity + quantity : quantity;
+    if (targetQuantity < product.minimumQuantity) {
+      throw new Error(`Minimum order quantity for "${product.name}" is ${product.minimumQuantity}.`);
+    }
+
     if (existing) {
       return prisma.cartItem.update({
         where: { id: existing.id },
-        data: { quantity: existing.quantity + quantity },
+        data: { quantity: targetQuantity },
       });
     }
 
@@ -111,17 +120,24 @@ export class CartService {
   }
 
   static async updateQuantity(userId: string, cartItemId: string, quantity: number) {
-    if (quantity <= 0) {
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      throw new Error('Quantity must be a non-negative integer');
+    }
+    if (quantity === 0) {
       return this.removeItem(userId, cartItemId);
     }
 
     const item = await prisma.cartItem.findUnique({
       where: { id: cartItemId },
-      include: { cart: true },
+      include: { cart: true, product: true },
     });
 
     if (!item || item.cart.userId !== userId) {
       throw new Error('Cart item not found');
+    }
+
+    if (quantity < item.product.minimumQuantity) {
+      throw new Error(`Minimum order quantity for "${item.product.name}" is ${item.product.minimumQuantity}.`);
     }
 
     return prisma.cartItem.update({

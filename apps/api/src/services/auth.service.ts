@@ -1,17 +1,41 @@
 import crypto from 'crypto';
 import { prisma } from '../config/database';
-import { env } from '../config/env';
+import { env, parseDurationToMs } from '../config/env';
 import { hashPassword, comparePassword } from '../utils/password';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt';
 import { TokenPayload } from '../types/auth';
 import { verifyEmailAddress } from '../utils/email-verify';
+import { UserRole, UserStatus } from '@prisma/client';
 
 export class AuthService {
+  private static buildTokenPayload(user: {
+    id: string;
+    phone: string;
+    role: UserRole;
+    status: UserStatus;
+    email: string | null;
+    sellerProfile?: { id: string } | null;
+  }): TokenPayload {
+    return {
+      userId: user.id,
+      phone: user.phone,
+      role: user.role,
+      status: user.status,
+      ...(user.sellerProfile?.id ? { sellerId: user.sellerProfile.id } : {}),
+      email: user.email,
+    };
+  }
+
   /**
    * Secure initial administrator setup
    */
   static async bootstrapAdmin() {
     try {
+      if (!env.ADMIN_EMAIL || !env.ADMIN_INITIAL_PASSWORD) {
+        console.warn('[Admin Bootstrap] Skipping automatic admin creation: ADMIN_EMAIL or ADMIN_INITIAL_PASSWORD is not set.');
+        return;
+      }
+
       const existingAdmin = await prisma.user.findFirst({
         where: {
           OR: [{ email: env.ADMIN_EMAIL }, { role: 'ADMIN' }],
@@ -134,13 +158,7 @@ export class AuthService {
       },
     });
 
-    const tokenPayload: TokenPayload = {
-      userId: user.id,
-      phone: user.phone,
-      role: user.role,
-      status: user.status,
-      email: user.email,
-    };
+    const tokenPayload = this.buildTokenPayload(user);
 
     const accessToken = signAccessToken(tokenPayload);
     const refreshToken = await this.createRefreshToken(user.id);
@@ -186,12 +204,13 @@ export class AuthService {
 
     const hashedPassword = await hashPassword(data.password);
 
-    // Generate slug from store name
-    const baseSlug = data.storeName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)+/g, '');
-    const randomSuffix = Math.floor(100 + Math.random() * 900);
+    // Generate unique slug from store name
+    const baseSlug =
+      data.storeName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)+/g, '') || 'bakery';
+    const randomSuffix = crypto.randomBytes(3).toString('hex');
     const slug = `${baseSlug}-${randomSuffix}`;
 
     const user = await prisma.user.create({
@@ -221,24 +240,24 @@ export class AuthService {
       },
     });
 
-    // Notify admins about new seller application
-    await prisma.notification.create({
-      data: {
-        userId: user.id,
-        type: 'SELLER_APPLICATION',
-        title: 'New Seller Application',
-        message: `Store "${data.storeName}" has submitted an application for verification.`,
-      },
+    // Notify active admins about new seller application
+    const admins = await prisma.user.findMany({
+      where: { role: 'ADMIN', status: 'ACTIVE' },
+      select: { id: true },
     });
+    if (admins.length > 0) {
+      await prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          userId: admin.id,
+          type: 'SELLER_APPLICATION',
+          title: 'New Seller Application',
+          message: `Store "${data.storeName}" has submitted an application for verification.`,
+          linkUrl: '/admin/sellers',
+        })),
+      });
+    }
 
-    const tokenPayload: TokenPayload = {
-      userId: user.id,
-      phone: user.phone,
-      role: user.role,
-      status: user.status,
-      sellerId: user.sellerProfile?.id,
-      email: user.email,
-    };
+    const tokenPayload = this.buildTokenPayload(user);
 
     const accessToken = signAccessToken(tokenPayload);
     const refreshToken = await this.createRefreshToken(user.id);
@@ -287,14 +306,7 @@ export class AuthService {
       throw new Error('Invalid phone number or password.');
     }
 
-    const tokenPayload: TokenPayload = {
-      userId: user.id,
-      phone: user.phone,
-      role: user.role,
-      status: user.status,
-      sellerId: user.sellerProfile?.id,
-      email: user.email,
-    };
+    const tokenPayload = this.buildTokenPayload(user);
 
     const accessToken = signAccessToken(tokenPayload);
     const refreshToken = await this.createRefreshToken(user.id);
@@ -329,11 +341,15 @@ export class AuthService {
       throw new Error('Invalid or expired refresh token.');
     }
 
-    // Revoke used refresh token
-    await prisma.refreshToken.update({
-      where: { id: storedToken.id },
+    // Atomically revoke only if not already revoked by a concurrent request
+    const revokeResult = await prisma.refreshToken.updateMany({
+      where: { id: storedToken.id, revoked: false },
       data: { revoked: true },
     });
+
+    if (revokeResult.count === 0) {
+      throw new Error('Invalid or expired refresh token.');
+    }
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
@@ -344,14 +360,7 @@ export class AuthService {
       throw new Error('User inactive or suspended.');
     }
 
-    const tokenPayload: TokenPayload = {
-      userId: user.id,
-      phone: user.phone,
-      role: user.role,
-      status: user.status,
-      sellerId: user.sellerProfile?.id,
-      email: user.email,
-    };
+    const tokenPayload = this.buildTokenPayload(user);
 
     const newAccessToken = signAccessToken(tokenPayload);
     const newRefreshToken = await this.createRefreshToken(user.id);
@@ -394,10 +403,10 @@ export class AuthService {
   }
 
   private static async createRefreshToken(userId: string): Promise<string> {
-    const token = signRefreshToken({ userId });
+    const token = signRefreshToken({ userId, jti: crypto.randomUUID() });
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    // Refresh token valid for 4 hours session lifetime
-    const expiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000);
+    const ttlMs = parseDurationToMs(env.JWT_REFRESH_EXPIRATION, 7 * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + ttlMs);
 
     await prisma.refreshToken.create({
       data: {

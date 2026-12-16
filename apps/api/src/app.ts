@@ -5,18 +5,15 @@ import path from 'path';
 import apiRouter from './routes';
 import { errorHandler } from './middleware/errorHandler';
 import { uploadDir } from './middleware/upload';
-import { env, isDatabaseConfigured, isVercelRuntime } from './config/env';
+import { env, getPublicAppUrl, getPublicApiOrigin, isDatabaseConfigured, isVercelRuntime } from './config/env';
 import { prisma } from './config/database';
 import { ensureAppReady } from './bootstrap';
+import { ensureBigIntJsonSerialization } from './utils/response';
 
 const app = express();
 
 // Ensure BigInt values (e.g. Telegram chat IDs) serialize safely everywhere in JSON responses
-if (!(BigInt.prototype as any).toJSON) {
-  (BigInt.prototype as any).toJSON = function () {
-    return this.toString();
-  };
-}
+ensureBigIntJsonSerialization();
 app.set('json replacer', (_key: string, value: unknown) =>
   typeof value === 'bigint' ? value.toString() : value
 );
@@ -33,10 +30,53 @@ app.use(
   })
 );
 
+function isAllowedCorsOrigin(origin?: string): boolean {
+  if (!origin) return true; // Same-origin, server-to-server, curl, or mobile WebView without Origin
+
+  const configuredOrigins = (env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const allowlist = new Set<string>([
+    ...configuredOrigins,
+    env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, ''),
+    env.API_URL.replace(/\/+$/, ''),
+    getPublicAppUrl(),
+    getPublicApiOrigin(),
+    'https://web.telegram.org',
+    ...(env.NODE_ENV !== 'production'
+      ? ['http://localhost:3000', 'http://localhost:4000', 'http://127.0.0.1:3000', 'http://127.0.0.1:4000']
+      : []),
+  ]);
+
+  const normalized = origin.replace(/\/+$/, '');
+  if (allowlist.has(normalized)) return true;
+
+  // Allow Telegram WebApp & Vercel preview deployments for this project
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.telegram.org')) {
+      return true;
+    }
+    if (env.NODE_ENV !== 'production' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
 app.use(
   cors({
-    origin: (_origin, callback) => {
-      callback(null, true);
+    origin: (origin, callback) => {
+      if (isAllowedCorsOrigin(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
     },
     credentials: true,
     allowedHeaders: [
@@ -68,6 +108,8 @@ app.get('/uploads/:filename', async (req, res, next) => {
     res.setHeader('Content-Type', file.mimeType || 'image/jpeg');
     res.setHeader('Content-Length', String(file.size));
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     return res.status(200).send(Buffer.from(file.data));
   } catch (err) {
     return next(err);
@@ -82,8 +124,13 @@ async function buildHealthPayload() {
     try {
       await prisma.$queryRaw`SELECT 1`;
       dbConnected = true;
-    } catch (err: any) {
-      dbError = err?.message || 'Database unreachable';
+    } catch (err: unknown) {
+      dbError =
+        env.NODE_ENV === 'production'
+          ? 'Database unreachable'
+          : err instanceof Error
+            ? err.message
+            : 'Database unreachable';
     }
   } else {
     dbError = 'DATABASE_URL environment variable is not configured in Vercel';
@@ -97,9 +144,6 @@ async function buildHealthPayload() {
     databaseConfigured: isDatabaseConfigured,
     databaseConnected: dbConnected,
     telegramBotConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_BOT_TOKEN),
-    detectedEnvKeys: Object.keys(process.env).filter((k) =>
-      /^(DATABASE|POSTGRES|STORAGE|NEON|TELEGRAM|ADMIN|JWT)_/i.test(k)
-    ),
     ...(dbError ? { dbError } : {}),
   };
 }

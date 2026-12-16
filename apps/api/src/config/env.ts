@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
@@ -43,44 +44,73 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   API_URL: z.string().default(vercelOrigin || 'http://localhost:4000'),
   NEXT_PUBLIC_APP_URL: z.string().default(vercelOrigin || 'http://localhost:3000'),
+  ALLOWED_ORIGINS: z.string().optional(),
   JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must be at least 16 chars'),
   JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must be at least 16 chars'),
   JWT_ACCESS_EXPIRATION: z.string().default('4h'),
-  JWT_REFRESH_EXPIRATION: z.string().default('4h'),
-  ADMIN_EMAIL: z.string().email().default('fayzullohumidjanov@gmail.com'),
-  ADMIN_INITIAL_PASSWORD: z.string().min(8).default('AdminSecurePassword2026!'),
+  JWT_REFRESH_EXPIRATION: z.string().default('7d'),
+  ADMIN_EMAIL: z.string().email().optional(),
+  ADMIN_INITIAL_PASSWORD: z.string().min(8).optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_BOT_USERNAME: z.string().optional().default('sweet_candy_uz_bot'),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
   UPLOAD_DIR: z.string().default('./uploads'),
 });
 
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.warn('⚠️ Environment configuration fallback active:', JSON.stringify(parsed.error.flatten().fieldErrors));
+  const details = JSON.stringify(parsed.error.flatten().fieldErrors);
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`Invalid production environment configuration: ${details}`);
+  }
+  console.warn('⚠️ Environment configuration fallback active (dev/test only):', details);
 }
 
 export const isDatabaseConfigured = Boolean(resolveDatabaseUrl());
 export const isVercelRuntime = process.env.VERCEL === '1';
+
+// Ephemeral per-process secrets used strictly when env vars are absent in dev/test
+const devEphemeralAccessSecret = crypto.randomBytes(32).toString('hex');
+const devEphemeralRefreshSecret = crypto.randomBytes(32).toString('hex');
 
 export const env = parsed.success
   ? parsed.data
   : {
       NODE_ENV: (process.env.NODE_ENV as 'development' | 'production' | 'test') || 'development',
       PORT: Number(process.env.PORT || 4000),
-      DATABASE_URL: process.env.DATABASE_URL || 'postgresql://sweetmarket:sweetmarket_pass@localhost:5432/sweetmarket_db?schema=public',
+      DATABASE_URL: process.env.DATABASE_URL || 'postgresql://localhost:5432/sweetmarket_db?schema=public',
       API_URL: process.env.API_URL || vercelOrigin || 'http://localhost:4000',
-      NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL || vercelOrigin || 'https://sweet-candy-ten.vercel.app',
-      JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || 'sweetmarket_fallback_access_secret_2026_jwt_token',
-      JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'sweetmarket_fallback_refresh_secret_2026_jwt_token',
+      NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL || vercelOrigin || 'http://localhost:3000',
+      ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
+      JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || devEphemeralAccessSecret,
+      JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || devEphemeralRefreshSecret,
       JWT_ACCESS_EXPIRATION: process.env.JWT_ACCESS_EXPIRATION || '4h',
-      JWT_REFRESH_EXPIRATION: process.env.JWT_REFRESH_EXPIRATION || '4h',
-      ADMIN_EMAIL: process.env.ADMIN_EMAIL || 'fayzullohumidjanov@gmail.com',
-      ADMIN_INITIAL_PASSWORD: process.env.ADMIN_INITIAL_PASSWORD || 'AdminSecurePassword2026!',
+      JWT_REFRESH_EXPIRATION: process.env.JWT_REFRESH_EXPIRATION || '7d',
+      ADMIN_EMAIL: process.env.ADMIN_EMAIL,
+      ADMIN_INITIAL_PASSWORD: process.env.ADMIN_INITIAL_PASSWORD,
       TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
       TELEGRAM_BOT_USERNAME: process.env.TELEGRAM_BOT_USERNAME || 'sweet_candy_uz_bot',
+      TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET,
       UPLOAD_DIR: process.env.UPLOAD_DIR || './uploads',
     };
+
+/**
+ * Parses duration strings like "4h", "7d", "15m", "30s" into milliseconds.
+ */
+export function parseDurationToMs(duration: string, fallbackMs: number): number {
+  const match = /^(\d+)\s*([smhd])$/i.exec(duration.trim());
+  if (!match) return fallbackMs;
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const multipliers: Record<string, number> = {
+    s: 1000,
+    m: 60 * 1000,
+    h: 60 * 60 * 1000,
+    d: 24 * 60 * 60 * 1000,
+  };
+  return value * (multipliers[unit] || 1000);
+}
 
 /**
  * Resolves the canonical public HTTPS app URL for Telegram Web App buttons & deep links.

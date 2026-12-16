@@ -7,12 +7,11 @@ import { env, getPublicApiOrigin } from '../config/env';
 import { prisma } from '../config/database';
 import { uploadDir } from '../middleware/upload';
 
+const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.heic', '.heif']);
+
 function buildFileUrl(req: Request, filename: string): string {
   const host = req.get('x-forwarded-host') || req.get('host');
   const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-  if (host && !host.includes('localhost') && !host.includes('127.0.0.1')) {
-    return `${proto}://${host}/uploads/${filename}`;
-  }
   if (host) {
     return `${proto}://${host}/uploads/${filename}`;
   }
@@ -22,7 +21,7 @@ function buildFileUrl(req: Request, filename: string): string {
 
 async function persistUploadedFile(file: Express.Multer.File): Promise<string> {
   const rawExt = path.extname(file.originalname).toLowerCase();
-  const ext = rawExt && /^\.[a-z0-9]{1,5}$/.test(rawExt) ? rawExt : '.jpg';
+  const ext = ALLOWED_EXTENSIONS.has(rawExt) ? rawExt : '.jpg';
   const filename = `${uuidv4()}${ext}`;
 
   await prisma.uploadedFile.create({

@@ -13,10 +13,12 @@ router.post('/connect-token', authenticate, requireRole('SELLER'), TelegramContr
 router.get('/status', authenticate, requireRole('SELLER'), TelegramController.getStatus);
 router.post('/disconnect', authenticate, requireRole('SELLER'), TelegramController.disconnect);
 
-// Public webhook called by Telegram servers + webhook registration helper
+// Public webhook called by Telegram servers (verified via secret token when configured)
 router.post('/webhook', TelegramController.handleWebhook);
-router.get('/sync-webhook', TelegramController.syncWebhook);
-router.post('/sync-webhook', TelegramController.syncWebhook);
-router.get('/webhook-info', TelegramController.getWebhookInfo);
+
+// Admin-only webhook management helpers
+router.get('/sync-webhook', authenticate, requireRole('ADMIN'), TelegramController.syncWebhook);
+router.post('/sync-webhook', authenticate, requireRole('ADMIN'), TelegramController.syncWebhook);
+router.get('/webhook-info', authenticate, requireRole('ADMIN'), TelegramController.getWebhookInfo);
 
 export default router;

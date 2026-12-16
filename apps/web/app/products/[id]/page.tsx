@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { formatPrice, formatDate } from '@/lib/utils';
+import { formatPrice, formatDate, formatLocalDateInput } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
 import { useCart } from '@/lib/cart-context';
 import { useAuth } from '@/lib/auth-context';
@@ -53,7 +53,7 @@ function ProductDetailContent() {
 
   const getDefaultDate = (prepHours = 24) => {
     const d = new Date(Date.now() + Math.max(prepHours, 24) * 60 * 60 * 1000);
-    return d.toISOString().split('T')[0];
+    return formatLocalDateInput(d);
   };
 
   const [preOrderForm, setPreOrderForm] = useState({
@@ -116,8 +116,8 @@ function ProductDetailContent() {
       await addToCart(product.id, quantity);
       setAddedToast(true);
       setTimeout(() => setAddedToast(false), 3000);
-    } catch (err: any) {
-      setActionError(err.message || t.common.error);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : t.common.error);
     }
   };
 
@@ -130,8 +130,8 @@ function ProductDetailContent() {
     try {
       await addToCart(product.id, quantity);
       router.push('/cart');
-    } catch (err: any) {
-      setActionError(err.message || t.common.error);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : t.common.error);
     }
   };
 

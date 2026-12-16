@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { AuthService } from '../services/auth.service';
 import { sendSuccess, sendError } from '../utils/response';
 import { prisma } from '../config/database';
+import { env, parseDurationToMs } from '../config/env';
 
 export class AuthController {
   static async registerCustomer(req: Request, res: Response, next: NextFunction) {
@@ -28,12 +29,13 @@ export class AuthController {
       const { password } = req.body;
       const result = await AuthService.login(identifier, password);
 
-      // Set HttpOnly refresh token cookie (4 hours session lifetime)
+      // Set HttpOnly refresh token cookie aligned with JWT_REFRESH_EXPIRATION
+      const refreshMaxAgeMs = parseDurationToMs(env.JWT_REFRESH_EXPIRATION, 7 * 24 * 60 * 60 * 1000);
       res.cookie('refreshToken', result.refreshToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        maxAge: 4 * 60 * 60 * 1000,
+        maxAge: refreshMaxAgeMs,
       });
 
       return sendSuccess(res, result, 'Logged in successfully');
@@ -51,11 +53,12 @@ export class AuthController {
 
       const result = await AuthService.rotateRefreshToken(refreshToken);
 
+      const refreshMaxAgeMs = parseDurationToMs(env.JWT_REFRESH_EXPIRATION, 7 * 24 * 60 * 60 * 1000);
       res.cookie('refreshToken', result.refreshToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
+        maxAge: refreshMaxAgeMs,
       });
 
       return sendSuccess(res, result, 'Token refreshed');

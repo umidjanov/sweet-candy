@@ -1,5 +1,5 @@
+import { Prisma, ProductAvailability } from '@prisma/client';
 import { prisma } from '../config/database';
-import { ProductAvailability } from '@prisma/client';
 
 export class ProductService {
   static async searchProducts(params: {
@@ -18,61 +18,67 @@ export class ProductService {
     const limit = params.limit || 12;
     const skip = (page - 1) * limit;
 
-    const where: any = {
-      isHiddenByAdmin: false,
-      seller: {
-        approvalStatus: 'APPROVED',
-        user: { status: 'ACTIVE' },
-      },
+    const sellerFilter: Prisma.SellerProfileWhereInput = {
+      approvalStatus: 'APPROVED',
+      user: { status: 'ACTIVE' },
+      ...(params.city ? { city: params.city } : {}),
     };
 
+    const andConditions: Prisma.ProductWhereInput[] = [];
+
     if (params.q) {
-      where.OR = [
-        { name: { contains: params.q, mode: 'insensitive' } },
-        { description: { contains: params.q, mode: 'insensitive' } },
-        {
-          ingredients: {
-            some: { name: { contains: params.q, mode: 'insensitive' } },
+      andConditions.push({
+        OR: [
+          { name: { contains: params.q, mode: 'insensitive' } },
+          { description: { contains: params.q, mode: 'insensitive' } },
+          {
+            ingredients: {
+              some: { name: { contains: params.q, mode: 'insensitive' } },
+            },
           },
-        },
-        {
-          seller: {
-            storeName: { contains: params.q, mode: 'insensitive' },
+          {
+            seller: {
+              storeName: { contains: params.q, mode: 'insensitive' },
+            },
           },
-        },
-      ];
+        ],
+      });
     }
 
     if (params.categoryId) {
-      where.OR = [
-        { categoryId: params.categoryId },
-        { category: { parentId: params.categoryId } },
-      ];
+      andConditions.push({
+        OR: [
+          { categoryId: params.categoryId },
+          { category: { parentId: params.categoryId } },
+        ],
+      });
     }
 
-    if (params.sellerId) {
-      where.sellerId = params.sellerId;
-    }
+    const where: Prisma.ProductWhereInput = {
+      isHiddenByAdmin: false,
+      seller: sellerFilter,
+      ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+      ...(params.sellerId ? { sellerId: params.sellerId } : {}),
+      ...(params.rating !== undefined ? { ratingAverage: { gte: params.rating } } : {}),
+      ...(params.minPrice !== undefined || params.maxPrice !== undefined
+        ? {
+            price: {
+              ...(params.minPrice !== undefined ? { gte: params.minPrice } : {}),
+              ...(params.maxPrice !== undefined ? { lte: params.maxPrice } : {}),
+            },
+          }
+        : {}),
+    };
 
-    if (params.city) {
-      where.seller = { ...where.seller, city: params.city };
-    }
-
-    if (params.minPrice !== undefined || params.maxPrice !== undefined) {
-      where.price = {};
-      if (params.minPrice !== undefined) where.price.gte = params.minPrice;
-      if (params.maxPrice !== undefined) where.price.lte = params.maxPrice;
-    }
-
-    if (params.rating !== undefined) {
-      where.ratingAverage = { gte: params.rating };
-    }
-
-    let orderBy: any = { createdAt: 'desc' };
-    if (params.sort === 'lowest_price') orderBy = { price: 'asc' };
-    if (params.sort === 'highest_price') orderBy = { price: 'desc' };
-    if (params.sort === 'popular') orderBy = { viewsCount: 'desc' };
-    if (params.sort === 'rating') orderBy = { ratingAverage: 'desc' };
+    const sortMap: Record<NonNullable<typeof params.sort>, Prisma.ProductOrderByWithRelationInput> = {
+      newest: { createdAt: 'desc' },
+      lowest_price: { price: 'asc' },
+      highest_price: { price: 'desc' },
+      popular: { viewsCount: 'desc' },
+      rating: { ratingAverage: 'desc' },
+    };
+    const orderBy: Prisma.ProductOrderByWithRelationInput =
+      (params.sort && sortMap[params.sort]) || { createdAt: 'desc' };
 
     const [products, total] = await Promise.all([
       prisma.product.findMany({
