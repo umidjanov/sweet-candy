@@ -75,6 +75,9 @@ export class TelegramBotRunner {
     }
 
     const cleanOrigin = apiOrigin.replace(/\/+$/, '');
+    if (/-.*-.*\.vercel\.app$/i.test(cleanOrigin) || !cleanOrigin.startsWith('https://')) {
+      return { ok: false, message: `Skipped non-production webhook origin: ${cleanOrigin}` };
+    }
     const targetWebhookUrl = `${cleanOrigin}/api/v1/telegram/webhook`;
 
     try {

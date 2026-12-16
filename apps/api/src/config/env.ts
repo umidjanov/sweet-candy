@@ -30,9 +30,9 @@ if (resolvedDbUrl && !process.env.DATABASE_URL) {
 function resolveVercelOrigin(): string | undefined {
   const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   if (prodHost) return `https://${prodHost.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`;
+  if (process.env.VERCEL === '1') return 'https://sweet-candy-ten.vercel.app';
   const previewHost = process.env.VERCEL_URL;
   if (previewHost) return `https://${previewHost.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`;
-  if (process.env.VERCEL === '1') return 'https://sweet-candy-ten.vercel.app';
   return undefined;
 }
 

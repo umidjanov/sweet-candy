@@ -28,8 +28,13 @@ export async function ensureAppReady(requestOrigin?: string): Promise<void> {
           await seedCategoriesAndSettings(prisma);
         }
 
-        if (isVercelRuntime && (process.env.TELEGRAM_BOT_TOKEN || '').length > 0) {
-          const origin = requestOrigin || getPublicApiOrigin();
+        const isNonProdVercel =
+          process.env.VERCEL_ENV === 'preview' ||
+          process.env.VERCEL_ENV === 'development' ||
+          Boolean(requestOrigin && /-.*-.*\.vercel\.app$/i.test(requestOrigin));
+
+        if (isVercelRuntime && !isNonProdVercel && (process.env.TELEGRAM_BOT_TOKEN || '').length > 0) {
+          const origin = getPublicApiOrigin();
           await TelegramBotRunner.ensureWebhook(origin).catch((err) => {
             console.warn('[Bootstrap] Telegram webhook auto-sync warning:', err.message);
           });
