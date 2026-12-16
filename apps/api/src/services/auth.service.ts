@@ -57,15 +57,23 @@ export class AuthService {
         },
       });
 
+      const adminPhone = (env.ADMIN_PHONE || '+998974646162').trim();
+
       if (existingAdmin) {
         if (existingAdmin.mustChangePassword) {
           const matchesEnv = await comparePassword(env.ADMIN_INITIAL_PASSWORD, existingAdmin.passwordHash);
-          if (!matchesEnv || existingAdmin.email !== env.ADMIN_EMAIL) {
+          let nextPhone = existingAdmin.phone;
+          if (env.ADMIN_PHONE && existingAdmin.phone !== adminPhone) {
+            const phoneTaken = await prisma.user.findUnique({ where: { phone: adminPhone } });
+            if (!phoneTaken) nextPhone = adminPhone;
+          }
+          if (!matchesEnv || existingAdmin.email !== env.ADMIN_EMAIL || existingAdmin.phone !== nextPhone) {
             const syncedHash = await hashPassword(env.ADMIN_INITIAL_PASSWORD);
             await prisma.user.update({
               where: { id: existingAdmin.id },
               data: {
                 email: env.ADMIN_EMAIL,
+                phone: nextPhone,
                 passwordHash: syncedHash,
               },
             });
@@ -84,7 +92,7 @@ export class AuthService {
           firstName: 'Platform',
           lastName: 'Administrator',
           email: env.ADMIN_EMAIL,
-          phone: '+998000000000', // Distinct administrative contact placeholder
+          phone: adminPhone,
           passwordHash: hashedPassword,
           role: 'ADMIN',
           status: 'ACTIVE',
@@ -349,10 +357,15 @@ export class AuthService {
 
   static async login(phone: string, plainTextPassword: string, telegramInitData?: string) {
     const identifier = phone.trim();
+    const digits = identifier.replace(/\D/g, '');
+    const normalizedPhone = !identifier.includes('@') && digits.length >= 9 ? `+${digits}` : null;
+    const last9 = !identifier.includes('@') && digits.length >= 9 ? digits.slice(-9) : null;
+
     let user = await prisma.user.findFirst({
       where: {
         OR: [
           { phone: identifier },
+          ...(normalizedPhone ? [{ phone: normalizedPhone }] : []),
           { email: { equals: identifier, mode: 'insensitive' } },
         ],
       },
@@ -360,6 +373,13 @@ export class AuthService {
         sellerProfile: true,
       },
     });
+
+    if (!user && last9) {
+      user = await prisma.user.findFirst({
+        where: { phone: { endsWith: last9 } },
+        include: { sellerProfile: true },
+      });
+    }
 
     if (!user) {
       throw new Error('Invalid phone number or password.');
@@ -488,6 +508,57 @@ export class AuthService {
       where: { userId },
       data: { revoked: true },
     });
+  }
+
+  static async updateProfile(
+    userId: string,
+    data: { firstName?: string; lastName?: string; phone?: string; email?: string }
+  ) {
+    const current = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { sellerProfile: true },
+    });
+    if (!current) throw new Error('User not found.');
+
+    const updates: Record<string, any> = {};
+    if (data.firstName !== undefined) updates.firstName = data.firstName.trim();
+    if (data.lastName !== undefined) updates.lastName = data.lastName.trim();
+
+    if (data.phone !== undefined) {
+      const cleanPhone = data.phone.trim();
+      if (cleanPhone !== current.phone) {
+        const phoneTaken = await prisma.user.findFirst({
+          where: { phone: cleanPhone, id: { not: userId } },
+          select: { id: true },
+        });
+        if (phoneTaken) {
+          throw new Error('Bu telefon raqam boshqa hisobda ro‘yxatdan o‘tgan.');
+        }
+        updates.phone = cleanPhone;
+      }
+    }
+
+    if (data.email !== undefined) {
+      const cleanEmail = data.email.trim().toLowerCase();
+      if (cleanEmail && cleanEmail !== (current.email || '').toLowerCase()) {
+        const emailTaken = await prisma.user.findFirst({
+          where: { email: { equals: cleanEmail, mode: 'insensitive' }, id: { not: userId } },
+          select: { id: true },
+        });
+        if (emailTaken) {
+          throw new Error('Bu email manzil boshqa hisobda band.');
+        }
+        updates.email = cleanEmail;
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: updates,
+      include: { sellerProfile: true },
+    });
+
+    return this.serializeAuthUser(updated);
   }
 
   private static async findUserByIdentifier(rawIdentifier: string) {

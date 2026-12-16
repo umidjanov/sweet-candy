@@ -118,6 +118,18 @@ export class AuthController {
     }
   }
 
+  static async updateMe(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return sendError(res, 'Unauthenticated', 401, 'UNAUTHORIZED');
+      }
+      const updated = await AuthService.updateProfile(req.user.userId, req.body);
+      return sendSuccess(res, updated, 'Profile updated successfully');
+    } catch (err: any) {
+      return sendError(res, err.message || 'Profile update failed', 400, 'PROFILE_UPDATE_FAILED');
+    }
+  }
+
   static async changePassword(req: Request, res: Response, next: NextFunction) {
     try {
       if (!req.user) {

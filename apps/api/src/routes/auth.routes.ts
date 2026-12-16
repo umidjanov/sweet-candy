@@ -7,6 +7,7 @@ import {
   sellerRegisterSchema,
   loginSchema,
   changePasswordSchema,
+  updateProfileSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   telegramWebAppAuthSchema,
@@ -36,6 +37,7 @@ router.post('/reset-password', validate({ body: resetPasswordSchema }), AuthCont
 router.post('/refresh', AuthController.refresh);
 router.post('/logout', AuthController.logout);
 router.get('/me', authenticate, AuthController.me);
+router.patch('/me', authenticate, validate({ body: updateProfileSchema }), AuthController.updateMe);
 router.post('/change-password', authenticate, validate({ body: changePasswordSchema }), AuthController.changePassword);
 
 export default router;

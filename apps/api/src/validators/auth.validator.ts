@@ -115,6 +115,13 @@ export const changePasswordSchema = z
     path: ['confirmNewPassword'],
   });
 
+export const updateProfileSchema = z.object({
+  firstName: z.string().trim().min(2, 'First name must be at least 2 characters').max(80).optional(),
+  lastName: z.string().trim().min(2, 'Last name must be at least 2 characters').max(80).optional(),
+  phone: z.string().trim().regex(phoneRegex, 'Invalid phone number format. Example: +998901234567').optional(),
+  email: optionalNormalizedEmail,
+});
+
 export const adminResetPasswordSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters').max(128, 'Password too long'),
 });
