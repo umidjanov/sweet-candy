@@ -58,20 +58,20 @@ function LoginForm() {
   };
 
   return (
-    <div className="w-full max-w-md bg-white rounded-3xl border border-[#EEE6E9] shadow-card p-8 sm:p-10 space-y-6 relative">
+    <div className="w-full max-w-md bg-white rounded-3xl border border-[#EEE6E9] shadow-card p-5 xs:p-6 sm:p-10 space-y-5 relative">
       <div className="flex justify-end">
         <LanguageSwitcher variant="header" />
       </div>
 
-      <div className="text-center space-y-2">
-        <div className="w-24 h-24 rounded-3xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-2 p-1.5 shadow-soft overflow-hidden">
+      <div className="text-center space-y-1.5">
+        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-1 p-1.5 shadow-soft overflow-hidden">
           <img
             src="/logo-sweet-candy.jpg"
             alt="Sweet CANDY"
-            className="w-full h-full object-contain rounded-2xl mix-blend-multiply"
+            className="w-full h-full object-contain rounded-xl mix-blend-multiply"
           />
         </div>
-        <h1 className="text-2xl font-black text-[#29252A]">{t.auth.welcomeBack}</h1>
+        <h1 className="text-xl sm:text-2xl font-black text-[#29252A]">{t.auth.welcomeBack}</h1>
         <p className="text-xs text-[#817781]">{t.auth.signInSubtitle}</p>
       </div>
 
@@ -97,6 +97,8 @@ function LoginForm() {
           <span>{error}</span>
         </div>
       )}
+
+      <SocialAuthSection mode="login" redirect={redirect} position="top" />
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <EmailField
@@ -146,8 +148,6 @@ function LoginForm() {
           {t.auth.loginBtn} <ArrowRight className="w-4 h-4 ml-1" />
         </Button>
       </form>
-
-      <SocialAuthSection mode="login" redirect={redirect} />
 
       <div className="pt-4 border-t border-[#EEE6E9] text-center space-y-3 text-xs text-[#817781]">
         <p>

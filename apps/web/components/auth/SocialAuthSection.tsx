@@ -14,12 +14,14 @@ import { useTranslation } from '@/lib/i18n';
 interface SocialAuthSectionProps {
   mode: 'login' | 'customer' | 'seller';
   redirect?: string;
+  position?: 'top' | 'bottom';
   onError?: (message: string) => void;
 }
 
 export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
   mode,
   redirect = '/',
+  position = 'top',
   onError,
 }) => {
   const router = useRouter();
@@ -56,7 +58,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
 
   const copy = {
     uz: {
-      orDivider: 'yoki tezkor kirish',
+      orDivider: position === 'top' ? 'yoki telefon / email orqali' : 'yoki tezkor kirish',
       tgBtn: telegramUser?.first_name
         ? `Telegram orqali davom etish (${telegramUser.first_name})`
         : 'Telegram orqali davom etish',
@@ -82,7 +84,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
       completeTgSignup: 'Tasdiqlash va kirish',
     },
     ru: {
-      orDivider: 'или быстрый вход',
+      orDivider: position === 'top' ? 'или через телефон / email' : 'или быстрый вход',
       tgBtn: telegramUser?.first_name
         ? `Продолжить через Telegram (${telegramUser.first_name})`
         : 'Продолжить через Telegram',
@@ -108,7 +110,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
       completeTgSignup: 'Подтвердить и войти',
     },
     en: {
-      orDivider: 'or continue quickly',
+      orDivider: position === 'top' ? 'or continue with phone / email' : 'or continue quickly',
       tgBtn: telegramUser?.first_name
         ? `Continue with Telegram (${telegramUser.first_name})`
         : 'Continue with Telegram',
@@ -277,15 +279,19 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
     }
   };
 
+  const dividerEl = (
+    <div className="relative flex items-center py-1">
+      <div className="flex-grow border-t border-[#EEE6E9]" />
+      <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-[#817781]">
+        {copy.orDivider}
+      </span>
+      <div className="flex-grow border-t border-[#EEE6E9]" />
+    </div>
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="relative flex items-center py-1">
-        <div className="flex-grow border-t border-[#EEE6E9]" />
-        <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-[#817781]">
-          {copy.orDivider}
-        </span>
-        <div className="flex-grow border-t border-[#EEE6E9]" />
-      </div>
+    <div className="space-y-3.5">
+      {position === 'bottom' && dividerEl}
 
       {localError && (
         <div
@@ -474,6 +480,8 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
         </Button>
         <p className="text-[11px] text-center text-[#817781]">{copy.googleHint}</p>
       </div>
+
+      {position === 'top' && dividerEl}
     </div>
   );
 };

@@ -94,6 +94,8 @@ export default function SellerRegisterPage() {
           </div>
         )}
 
+        <SocialAuthSection mode="seller" redirect="/seller/dashboard" position="top" />
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="p-4 rounded-2xl bg-[#FAF8F6] border border-[#EEE6E9] space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#29252A]">
@@ -246,8 +248,6 @@ export default function SellerRegisterPage() {
             {t.auth.submitSellerApplication} <ArrowRight className="w-4 h-4 ml-1" />
           </Button>
         </form>
-
-        <SocialAuthSection mode="seller" redirect="/seller/dashboard" />
 
         <p className="text-xs text-center text-[#817781] pt-4 border-t border-[#EEE6E9]">
           {t.auth.alreadyHaveAccount}{' '}

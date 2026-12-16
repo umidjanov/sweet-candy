@@ -69,7 +69,7 @@ export default function RegisterChoicePage() {
         </div>
 
         <div className="max-w-md mx-auto bg-white rounded-3xl p-6 border border-[#EEE6E9] shadow-soft text-left">
-          <SocialAuthSection mode="customer" redirect="/" />
+          <SocialAuthSection mode="login" redirect="/" position="bottom" />
         </div>
 
         <p className="text-xs text-[#817781]">

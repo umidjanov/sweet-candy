@@ -87,6 +87,8 @@ export default function CustomerRegisterPage() {
           </div>
         )}
 
+        <SocialAuthSection mode="customer" redirect="/" position="top" />
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
             <Input
@@ -156,8 +158,6 @@ export default function CustomerRegisterPage() {
             {t.nav.register} <ArrowRight className="w-4 h-4 ml-1" />
           </Button>
         </form>
-
-        <SocialAuthSection mode="customer" redirect="/" />
 
         <p className="text-xs text-center text-[#817781] pt-4 border-t border-[#EEE6E9]">
           {t.auth.alreadyHaveAccount}{' '}

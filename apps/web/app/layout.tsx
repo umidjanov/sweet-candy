@@ -42,7 +42,7 @@ export default function RootLayout({
             <CartProvider>
               <TelegramProvider>
                 <Header />
-                <main className="flex-1 w-full min-w-0 pb-16 lg:pb-0">{children}</main>
+                <main className="flex-1 w-full min-w-0 pb-24 lg:pb-0">{children}</main>
                 <Footer />
                 <TelegramNavBar />
               </TelegramProvider>
