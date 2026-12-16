@@ -58,6 +58,20 @@ export class AuthService {
       });
 
       if (existingAdmin) {
+        if (existingAdmin.mustChangePassword) {
+          const matchesEnv = await comparePassword(env.ADMIN_INITIAL_PASSWORD, existingAdmin.passwordHash);
+          if (!matchesEnv || existingAdmin.email !== env.ADMIN_EMAIL) {
+            const syncedHash = await hashPassword(env.ADMIN_INITIAL_PASSWORD);
+            await prisma.user.update({
+              where: { id: existingAdmin.id },
+              data: {
+                email: env.ADMIN_EMAIL,
+                passwordHash: syncedHash,
+              },
+            });
+            console.log(`🔄 [Admin Bootstrap] Synced initial administrator credentials for ${env.ADMIN_EMAIL}.`);
+          }
+        }
         console.log(`[Admin Bootstrap] Administrator already present (${existingAdmin.email || existingAdmin.phone}).`);
         return;
       }
