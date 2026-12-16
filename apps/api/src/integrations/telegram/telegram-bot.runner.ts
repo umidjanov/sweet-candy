@@ -499,11 +499,11 @@ export class TelegramBotRunner {
 
       // 3. Prices section (sorted ascending / descending + custom budget/range filter)
       if (text === '📉 Eng arzonidan' || text === '📉 Arzondan qimmatga') {
-        await this.sendPricesCatalog(token, chatId, { order: 'asc' });
+        await this.sendPricesCatalog(token, chatId, { order: 'asc', sendCards: true });
         return;
       }
       if (text === '📈 Eng qimmatidan' || text === '📈 Qimmatdan arzonga') {
-        await this.sendPricesCatalog(token, chatId, { order: 'desc' });
+        await this.sendPricesCatalog(token, chatId, { order: 'desc', sendCards: true });
         return;
       }
       if (text === '💵 Narx belgilash' || lower.includes('narx belgilash')) {
@@ -607,8 +607,15 @@ export class TelegramBotRunner {
         return;
       }
 
+      // 9. Search sweets by name/description/category if user typed a query (e.g. "napalion", "tort")
+      if (text && !text.startsWith('/') && text.length >= 2 && text.length <= 60) {
+        const found = await this.searchAndSendProducts(token, chatId, text, ctx);
+        if (found) return;
+      }
+
       // Default fallback returns role-specific main menu
-      await this.sendWelcomeMessage(token, chatId, firstName, ctx);
+      const results = await this.sendWelcomeMessage(token, chatId, firstName, ctx);
+      return { handled: 'welcome', role: ctx.role, results };
     } else if (update.callback_query) {
       const cb = update.callback_query;
       const chatId = cb.message?.chat.id;
@@ -685,7 +692,7 @@ export class TelegramBotRunner {
           order,
           minPrice,
           maxPrice,
-          sendCards: minPrice !== undefined || maxPrice !== undefined,
+          sendCards: true,
         });
       } else if (data.startsWith('seller_products:')) {
         const sellerId = data.replace('seller_products:', '').trim();
@@ -1410,6 +1417,70 @@ export class TelegramBotRunner {
         `Xatolik yuz berdi. Iltimos, ilovani oching: ${webAppUrl}`,
         productsKeyboard
       );
+    }
+  }
+
+  /**
+   * Searches website sweets by query text and sends matching cards with photos
+   */
+  private static async searchAndSendProducts(
+    token: string,
+    chatId: number,
+    query: string,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ): Promise<boolean> {
+    const webAppUrl = this.getWebAppBaseUrl();
+    try {
+      const products = await prisma.product.findMany({
+        where: {
+          isHiddenByAdmin: false,
+          availabilityStatus: { not: 'UNAVAILABLE' },
+          seller: {
+            approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
+            user: { status: 'ACTIVE' },
+          },
+          OR: [
+            { name: { contains: query, mode: 'insensitive' } },
+            { description: { contains: query, mode: 'insensitive' } },
+            { category: { name: { contains: query, mode: 'insensitive' } } },
+            { seller: { storeName: { contains: query, mode: 'insensitive' } } },
+          ],
+        },
+        include: {
+          seller: true,
+          category: true,
+          ingredients: true,
+          images: {
+            orderBy: [{ isCover: 'desc' }, { displayOrder: 'asc' }],
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 5,
+      });
+
+      if (!products || products.length === 0) {
+        return false;
+      }
+
+      await this.sendMessage(
+        token,
+        chatId,
+        `🔍 *"${this.escapeMarkdown(query)}" bo‘yicha topilgan shirinliklar (${products.length} ta):*`
+      );
+
+      for (const prod of products) {
+        await this.sendProductCard(token, chatId, prod, webAppUrl);
+      }
+
+      await this.sendMessageWithMarkup(
+        token,
+        chatId,
+        'Yana shirinlik qidirishingiz yoki menyudan tanlashingiz mumkin 👇',
+        this.getMainKeyboard(ctx?.role || 'GUEST', webAppUrl)
+      );
+      return true;
+    } catch {
+      return false;
     }
   }
 

@@ -273,14 +273,20 @@ export class TelegramBotTransport {
         }
       }
 
-      const imgRes = await fetch(targetUrl);
+      const imgRes = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; SweetCandyBot/1.0)',
+          Accept: 'image/*,*/*;q=0.8',
+        },
+      });
       if (imgRes.ok) {
         const arrBuf = await imgRes.arrayBuffer();
-        const mime = imgRes.headers.get('content-type') || 'image/jpeg';
+        const mime = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
         const uploaded = await this.uploadPhotoMultipart(
           token,
           chatId,
-          { buffer: Buffer.from(arrBuf), filename: 'image.jpg', mimeType: mime },
+          { buffer: Buffer.from(arrBuf), filename: `image.${ext}`, mimeType: mime },
           photoCaption,
           photoMarkup
         );
