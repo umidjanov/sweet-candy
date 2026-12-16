@@ -43,7 +43,7 @@ export class TelegramBotTransport {
     chatId: number,
     text: string,
     replyMarkup?: unknown
-  ) {
+  ): Promise<{ ok: boolean; error_code?: number; description?: string }> {
     try {
       const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
@@ -55,11 +55,11 @@ export class TelegramBotTransport {
           reply_markup: replyMarkup,
         }),
       });
-      const data = await res.json();
+      const data: any = await res.json();
       if (!data.ok) {
         console.warn(`[Telegram Bot] sendMessage error (${data.error_code}): ${data.description}`);
         if (String(data.description || '').includes('parse entities')) {
-          await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          const fallbackRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -68,11 +68,29 @@ export class TelegramBotTransport {
               reply_markup: replyMarkup,
             }),
           });
+          return await fallbackRes.json();
+        }
+        if (
+          data.error_code === 400 &&
+          replyMarkup &&
+          !String(data.description || '').toLowerCase().includes('chat not found')
+        ) {
+          const plainRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text: text.replace(/[*_`]/g, ''),
+            }),
+          });
+          return await plainRes.json();
         }
       }
+      return data;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`Error sending message to chat ${chatId}:`, msg);
+      return { ok: false, description: msg };
     }
   }
 

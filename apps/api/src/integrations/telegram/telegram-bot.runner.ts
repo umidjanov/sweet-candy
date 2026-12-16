@@ -460,8 +460,8 @@ export class TelegramBotRunner {
         lower.includes('ortga qaytish') ||
         lower === 'bosh menyu'
       ) {
-        await this.sendWelcomeMessage(token, chatId, firstName, ctx);
-        return;
+        const results = await this.sendWelcomeMessage(token, chatId, firstName, ctx);
+        return { handled: 'welcome', role: ctx.role, results };
       }
 
       // 2b. Admin-only commands & buttons
@@ -960,7 +960,7 @@ export class TelegramBotRunner {
       welcomeText =
         `🍭 *Sweet CANDY — Shirinliklar va Tortlar Platformasi*\n\n` +
         `Assalomu alaykum, *${safeName}*! Sweet CANDY rasmiy Telegram botiga xush kelibsiz.\n\n` +
-        `📲 *Tezkor kirish:* Saytni ochib **Telegram** yoki **Google** hisobingiz bilan 1 soniyada ro‘yxatdan o‘ting — bot akkauntingizga avtomatik ulanadi!\n\n` +
+        `📲 *Tezkor kirish:* Saytni ochib *Telegram* yoki *Google* hisobingiz bilan 1 soniyada ro‘yxatdan o‘ting — bot akkauntingizga avtomatik ulanadi!\n\n` +
         `ℹ️ *Bot haqida ma’lumot va bo‘limlar:*\n` +
         `• *🍰 Shirinliklar* (/menu) — Barcha shirinliklar rasm va tarkibi bilan\n` +
         `• *💰 Narxlar* (/prices) — Narxlar va byudjet bo‘yicha qidiruv\n` +
@@ -986,13 +986,14 @@ export class TelegramBotRunner {
       };
     }
 
-    await this.sendMessageWithMarkup(token, chatId, welcomeText, inlineMarkup);
-    await this.sendMessageWithMarkup(
+    const r1 = await this.sendMessageWithMarkup(token, chatId, welcomeText, inlineMarkup);
+    const r2 = await this.sendMessageWithMarkup(
       token,
       chatId,
       '👇 Pastdagi menyudan kerakli bo‘limni tanlang:',
       this.getMainKeyboard(roleCtx.role, webAppUrl)
     );
+    return [r1, r2];
   }
 
   /**
@@ -1007,7 +1008,7 @@ export class TelegramBotRunner {
     const role = ctx?.role || 'GUEST';
     const text =
       `🌐 *Saytni ochish va Tizimga kirish*\n\n` +
-      `Sayt orqali to‘liq katalogni ko‘rishingiz, **Telegram** yoki **Google** hisobingiz bilan kirishingiz va ro‘yxatdan o‘tishingiz mumkin (bot avtomatik ulanadi):`;
+      `Sayt orqali to‘liq katalogni ko‘rishingiz, *Telegram* yoki *Google* hisobingiz bilan kirishingiz va ro‘yxatdan o‘tishingiz mumkin (bot avtomatik ulanadi):`;
 
     const inlineMarkup = {
       inline_keyboard: [
@@ -1558,7 +1559,7 @@ export class TelegramBotRunner {
       } else {
         const text =
           `📦 *Sizning buyurtmalaringiz*\n\n` +
-          `Buyurtmalaringizni ko‘rish va Telegram bildirishnomalarni yoqish uchun saytga **Telegram** yoki **Google** bilan kiring, yoki telefon raqamingizni ulang:`;
+          `Buyurtmalaringizni ko‘rish va Telegram bildirishnomalarni yoqish uchun saytga *Telegram* yoki *Google* bilan kiring, yoki telefon raqamingizni ulang:`;
 
         const inlineMarkup = {
           inline_keyboard: [

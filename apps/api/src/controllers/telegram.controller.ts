@@ -148,7 +148,11 @@ export class TelegramController {
         return res.status(200).json({ ok: false, error: 'TELEGRAM_BOT_TOKEN not configured' });
       }
 
-      await TelegramBotRunner.handleUpdate(token, update);
+      const updateResult = await TelegramBotRunner.handleUpdate(token, update);
+      const isDebug = req.query?.debug === '1' || req.headers?.['x-debug-webhook'] === '1';
+      if (isDebug && updateResult) {
+        return res.status(200).json({ ok: true, debug: updateResult });
+      }
       return res.status(200).json({ ok: true });
     } catch (err: any) {
       console.error('Telegram webhook error:', err);

@@ -245,7 +245,7 @@ export class TelegramAdminHandlers {
           '🚩 *Shikoyatlar (Reports)*\n\n✅ Hozircha ko‘rib chiqilmagan yangi shikoyatlar yo‘q.',
           {
             inline_keyboard: [
-              [{ text: '🛡️ Admin Panel (Shikoyatlar)', web_app: { url: `${webAppUrl}/admin/reports` } }],
+              [{ text: '🛡️ Admin Panel (Shikoyatlar)', web_app: { url: `${webAppUrl}/admin` } }],
             ],
           }
         );
@@ -268,7 +268,7 @@ export class TelegramAdminHandlers {
               { text: '✅ Hal qilindi', callback_data: `admin_report:${r.id}:RESOLVED` },
               { text: '🗑️ Rad etish', callback_data: `admin_report:${r.id}:DISMISSED` },
             ],
-            [{ text: '🛡️ Panelda ko‘rish', web_app: { url: `${webAppUrl}/admin/reports` } }],
+            [{ text: '🛡️ Panelda ko‘rish', web_app: { url: `${webAppUrl}/admin` } }],
           ],
         });
       }

@@ -88,8 +88,8 @@ export const TelegramNavBar: React.FC = () => {
       href: dashboardHref,
       icon: DashboardIcon,
       active:
-        pathname.startsWith('/seller') ||
-        pathname.startsWith('/admin') ||
+        (!pathname.startsWith('/admin/orders') && pathname.startsWith('/admin')) ||
+        (!pathname.startsWith('/seller/orders') && pathname.startsWith('/seller')) ||
         pathname.startsWith('/account/profile') ||
         pathname === '/login',
     },
