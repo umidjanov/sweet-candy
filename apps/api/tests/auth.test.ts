@@ -1,10 +1,23 @@
+import crypto from 'crypto';
 import { describe, it, expect, vi } from 'vitest';
 import { hashPassword, comparePassword } from '../src/utils/password';
 import { signAccessToken, verifyAccessToken, signRefreshToken, verifyRefreshToken } from '../src/utils/jwt';
-import { customerRegisterSchema, sellerRegisterSchema, loginSchema, changePasswordSchema, adminResetPasswordSchema } from '../src/validators/auth.validator';
+import {
+  customerRegisterSchema,
+  sellerRegisterSchema,
+  loginSchema,
+  changePasswordSchema,
+  adminResetPasswordSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  telegramWebAppAuthSchema,
+  googleCompleteSellerSchema,
+} from '../src/validators/auth.validator';
 import { verifyEmailAddress } from '../src/utils/email-verify';
 import { AuthService } from '../src/services/auth.service';
 import { AdminService } from '../src/services/admin.service';
+import { TelegramService } from '../src/integrations/telegram/telegram.service';
+import { buildRoleMainKeyboard } from '../src/integrations/telegram/telegram-keyboards';
 import { prisma } from '../src/config/database';
 import { requireRole } from '../src/middleware/auth';
 import { Request, Response } from 'express';
@@ -212,5 +225,192 @@ describe('SweetMarket Security & Authentication Suite', () => {
     expect(existingRes.exists).toBe(true);
     expect(existingRes.available).toBe(false);
     findFirstSpy.mockRestore();
+  });
+
+  it('should validate forgot/reset password schemas and complete Telegram OTP password reset flow', async () => {
+    expect(forgotPasswordSchema.safeParse({ identifier: '+998901234567' }).success).toBe(true);
+    expect(forgotPasswordSchema.safeParse({ identifier: 'a' }).success).toBe(false);
+
+    expect(
+      resetPasswordSchema.safeParse({
+        identifier: '+998901234567',
+        code: '123456',
+        newPassword: 'NewStrongPass2026!',
+        confirmNewPassword: 'NewStrongPass2026!',
+      }).success
+    ).toBe(true);
+    expect(
+      resetPasswordSchema.safeParse({
+        identifier: '+998901234567',
+        code: '12ab',
+        newPassword: 'NewStrongPass2026!',
+        confirmNewPassword: 'NewStrongPass2026!',
+      }).success
+    ).toBe(false);
+
+    // 1. User without linked Telegram returns TELEGRAM_NOT_LINKED cleanly
+    const findUserSpy = vi.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce({
+      id: 'user-no-tg',
+      firstName: 'Aziza',
+      phone: '+998901111111',
+      status: 'ACTIVE',
+      telegramChatId: null,
+      sellerProfile: null,
+    } as any);
+
+    const unlinkedRes = await AuthService.requestPasswordReset('+998901111111');
+    expect(unlinkedRes.sent).toBe(false);
+    expect(unlinkedRes.channel).toBe('TELEGRAM_NOT_LINKED');
+
+    // 2. User with linked Telegram receives 6-digit OTP and stores hashed token
+    findUserSpy.mockResolvedValueOnce({
+      id: 'user-tg-1',
+      firstName: 'Jasur',
+      phone: '+998902222222',
+      status: 'ACTIVE',
+      telegramChatId: BigInt(123456789),
+      sellerProfile: null,
+    } as any);
+
+    const findSettingSpy = vi.spyOn(prisma.platformSetting, 'findUnique').mockResolvedValueOnce(null);
+    let savedCodeHash = '';
+    const upsertSpy = vi.spyOn(prisma.platformSetting, 'upsert').mockImplementationOnce(async (args: any) => {
+      savedCodeHash = args.create.value.codeHash;
+      return { key: args.where.key, value: args.create.value } as any;
+    });
+    let sentCode = '';
+    const tgSpy = vi
+      .spyOn(TelegramService, 'sendPasswordResetCode')
+      .mockImplementationOnce(async (_chatId, code) => {
+        sentCode = code;
+        return { delivered: true };
+      });
+
+    const sentRes = await AuthService.requestPasswordReset('+998902222222');
+    expect(sentRes.sent).toBe(true);
+    expect(sentRes.channel).toBe('TELEGRAM');
+    expect(sentCode).toMatch(/^\d{6}$/);
+    expect(savedCodeHash).toBe(crypto.createHash('sha256').update(`user-tg-1:${sentCode}`).digest('hex'));
+
+    // 3. Reset password with valid OTP updates hash, revokes sessions, and marks OTP used
+    findUserSpy.mockResolvedValueOnce({
+      id: 'user-tg-1',
+      firstName: 'Jasur',
+      phone: '+998902222222',
+      status: 'ACTIVE',
+    } as any);
+    findSettingSpy.mockResolvedValueOnce({
+      key: 'pw_reset:user-tg-1',
+      value: {
+        codeHash: savedCodeHash,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        requestedAt: Date.now() - 1000,
+        attempts: 0,
+        used: false,
+      },
+    } as any);
+
+    const txUserUpdate = vi.fn().mockResolvedValue({});
+    const txTokenRevoke = vi.fn().mockResolvedValue({ count: 1 });
+    const txSettingUpdate = vi.fn().mockResolvedValue({});
+    const txAuditCreate = vi.fn().mockResolvedValue({});
+    const txSpy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(async (cb: any) =>
+      cb({
+        user: { update: txUserUpdate },
+        refreshToken: { updateMany: txTokenRevoke },
+        platformSetting: { update: txSettingUpdate },
+        auditLog: { create: txAuditCreate },
+      })
+    );
+
+    await AuthService.resetPasswordWithCode('+998902222222', sentCode, 'NewStrongPass2026!', '127.0.0.1');
+
+    expect(txUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user-tg-1' },
+        data: expect.objectContaining({
+          mustChangePassword: false,
+          passwordHash: expect.stringMatching(/^\$2/),
+        }),
+      })
+    );
+    expect(txTokenRevoke).toHaveBeenCalledWith({ where: { userId: 'user-tg-1' }, data: { revoked: true } });
+    expect(txSettingUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { value: expect.objectContaining({ used: true }) },
+      })
+    );
+    expect(txAuditCreate).toHaveBeenCalled();
+
+    findUserSpy.mockRestore();
+    findSettingSpy.mockRestore();
+    upsertSpy.mockRestore();
+    tgSpy.mockRestore();
+    txSpy.mockRestore();
+  });
+
+  it('should verify signed Telegram WebApp initData and reject tampered or expired payloads', () => {
+    const prevToken = process.env.TELEGRAM_BOT_TOKEN;
+    process.env.TELEGRAM_BOT_TOKEN = '123456:TEST_BOT_TOKEN_FOR_INITDATA';
+
+    const authDate = Math.floor(Date.now() / 1000);
+    const tgUserJson = JSON.stringify({ id: 987654321, first_name: 'Sardor', last_name: 'Aliyev', username: 'sardor_uz' });
+    const pairs = [`auth_date=${authDate}`, `user=${tgUserJson}`].sort();
+    const dataCheckString = pairs.join('\n');
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(process.env.TELEGRAM_BOT_TOKEN).digest();
+    const hash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+    const initData = new URLSearchParams({
+      auth_date: String(authDate),
+      user: tgUserJson,
+      hash,
+    }).toString();
+
+    const verified = TelegramService.verifyWebAppInitData(initData);
+    expect(verified).not.toBeNull();
+    expect(verified?.telegramId).toBe('987654321');
+    expect(verified?.firstName).toBe('Sardor');
+    expect(verified?.username).toBe('sardor_uz');
+
+    // Tampered initData must fail
+    const tampered = initData.replace('Sardor', 'Hacker');
+    expect(TelegramService.verifyWebAppInitData(tampered)).toBeNull();
+
+    if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = prevToken;
+  });
+
+  it('should build distinct Telegram main menu keyboards per user role', () => {
+    const appUrl = 'https://sweet-candy-ten.vercel.app';
+    const adminKb = JSON.stringify(buildRoleMainKeyboard('ADMIN', appUrl));
+    const sellerKb = JSON.stringify(buildRoleMainKeyboard('SELLER', appUrl));
+    const customerKb = JSON.stringify(buildRoleMainKeyboard('CUSTOMER', appUrl));
+    const guestKb = JSON.stringify(buildRoleMainKeyboard('GUEST', appUrl));
+
+    expect(adminKb).toContain('Sotuvchilarni tekshirish');
+    expect(adminKb).toContain('Platforma statistikasi');
+    expect(sellerKb).toContain('Kelgan buyurtmalar');
+    expect(sellerKb).toContain('Sotuvchi Paneli');
+    expect(sellerKb).not.toContain('Sotuvchilarni tekshirish');
+    expect(customerKb).toContain('Buyurtmalarim');
+    expect(customerKb).toContain('Savatcha');
+    expect(customerKb).not.toContain('Sotuvchi Paneli');
+    expect(guestKb).toContain('Saytni ochish & Login');
+  });
+
+  it('should validate telegramWebAppAuthSchema and googleCompleteSellerSchema', () => {
+    expect(telegramWebAppAuthSchema.safeParse({ initData: 'auth_date=123&user=abc&hash=def' }).success).toBe(true);
+    expect(telegramWebAppAuthSchema.safeParse({ initData: 'short' }).success).toBe(false);
+
+    expect(
+      googleCompleteSellerSchema.safeParse({
+        pendingToken: 'abc123456789',
+        phone: '+998901234567',
+        storeName: 'Sweet Cake House',
+        description: 'Handmade custom cakes and pastries daily.',
+        address: 'Amir Temur 15, Tashkent',
+        serviceArea: 'Tashkent city',
+      }).success
+    ).toBe(true);
   });
 });

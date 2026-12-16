@@ -4,6 +4,16 @@ import { env, getPublicAppUrl } from '../../config/env';
 import { TelegramService } from './telegram.service';
 import { TelegramBotTransport } from './telegram-bot.transport';
 import { OrderService } from '../../services/order.service';
+import { TelegramAdminHandlers } from './telegram-admin.handlers';
+import {
+  BotRole,
+  buildOrdersKeyboard,
+  buildPricesKeyboard,
+  buildProductsKeyboard,
+  buildRoleMainKeyboard,
+  buildSellerSubKeyboard,
+  buildSiteLoginKeyboard,
+} from './telegram-keyboards';
 
 interface TelegramUpdate {
   update_id: number;
@@ -207,12 +217,13 @@ export class TelegramBotRunner {
   private static async setupCommands(token: string) {
     try {
       const commands = [
-        { command: 'start', description: 'Bosh menyu (5 ta tugma) va bot haqida' },
-        { command: 'menu', description: 'Shirinliklar (barchasi rasm va ma’lumot bilan)' },
-        { command: 'prices', description: 'Narxlar (shirinliklar va narxlari)' },
-        { command: 'orders', description: 'Mening buyurtmalarim' },
-        { command: 'seller', description: 'Qandolatchi / Sotuvchi kabineti' },
-        { command: 'app', description: 'Saytni ochish va Login' },
+        { command: 'start', description: 'Bosh menyu va rolingizga mos tugmalar' },
+        { command: 'menu', description: 'Shirinliklar katalogi (rasm va tarkibi bilan)' },
+        { command: 'prices', description: 'Narxlar va byudjet bo‘yicha qidiruv' },
+        { command: 'orders', description: 'Mening buyurtmalarim / Kelgan buyurtmalar' },
+        { command: 'seller', description: 'Qandolatchilar va sotuvchi kabineti' },
+        { command: 'admin', description: 'Admin tekshiruv va statistika (Admin)' },
+        { command: 'app', description: 'Saytni ochish va Telegram/Google kirish' },
         { command: 'help', description: 'Bot haqida va Yordam' },
       ];
 
@@ -314,105 +325,38 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Bottom ReplyKeyboard builders:
-   * - Main menu always shows 5 clickable buttons
-   * - Each sub-section swaps the bottom keyboard to 4 contextual buttons (4th = Ortga qaytish)
+   * Role-aware keyboard builders (delegated to shared telegram-keyboards.ts)
    */
-  private static getMainKeyboard() {
-    return {
-      keyboard: [
-        [{ text: '🍰 Shirinliklar' }, { text: '💰 Narxlar' }],
-        [{ text: '📦 Buyurtmalarim' }, { text: '👨‍🍳 Qandolatchi kabineti' }],
-        [{ text: '🌐 Saytni ochish & Login' }],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+  private static getMainKeyboard(role: BotRole, webAppUrl = this.getWebAppBaseUrl()) {
+    return buildRoleMainKeyboard(role, webAppUrl);
   }
 
   private static getProductsKeyboard(webAppUrl: string) {
-    return {
-      keyboard: [
-        [
-          { text: '🛍️ To‘liq katalog (Sayt)', web_app: { url: `${webAppUrl}/explore` } },
-          { text: '💰 Narxlarni ko‘rish' },
-        ],
-        [
-          { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
-          { text: '⬅️ Ortga qaytish' },
-        ],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+    return buildProductsKeyboard(webAppUrl);
   }
 
   private static getPricesKeyboard() {
-    return {
-      keyboard: [
-        [{ text: '📉 Eng arzonidan' }, { text: '📈 Eng qimmatidan' }],
-        [{ text: '💵 Narx belgilash' }, { text: '⬅️ Ortga qaytish' }],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+    return buildPricesKeyboard();
   }
 
-  private static getOrdersKeyboard(webAppUrl: string) {
-    return {
-      keyboard: [
-        [
-          { text: '📋 Buyurtmalarimni ochish', web_app: { url: `${webAppUrl}/account/orders` } },
-          { text: '🛒 Yangi buyurtma', web_app: { url: `${webAppUrl}/explore` } },
-        ],
-        [
-          { text: '🛍️ Savatcha', web_app: { url: `${webAppUrl}/cart` } },
-          { text: '⬅️ Ortga qaytish' },
-        ],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+  private static getOrdersKeyboard(webAppUrl: string, role: BotRole = 'CUSTOMER') {
+    return buildOrdersKeyboard(webAppUrl, role);
   }
 
   private static getSellerKeyboard(webAppUrl: string) {
-    return {
-      keyboard: [
-        [
-          { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
-          { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
-        ],
-        [
-          { text: '📦 Kelgan buyurtmalar', web_app: { url: `${webAppUrl}/seller/orders` } },
-          { text: '⬅️ Ortga qaytish' },
-        ],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+    return buildSellerSubKeyboard(webAppUrl);
   }
 
   private static getSiteLoginKeyboard(webAppUrl: string) {
-    return {
-      keyboard: [
-        [
-          { text: '🚀 Saytni ochish', web_app: { url: webAppUrl } },
-          { text: '🔐 Login (Kirish)', web_app: { url: `${webAppUrl}/login` } },
-        ],
-        [
-          { text: '📝 Ro‘yxatdan o‘tish', web_app: { url: `${webAppUrl}/register` } },
-          { text: '⬅️ Ortga qaytish' },
-        ],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
+    return buildSiteLoginKeyboard(webAppUrl);
   }
 
   /**
    * Dispatches incoming Telegram updates (called by both Webhook in cloud and Polling locally)
    */
   public static async handleUpdate(token: string, update: TelegramUpdate) {
+    const webAppUrl = this.getWebAppBaseUrl();
+
     if (update.message) {
       const msg = update.message;
       const chatId = msg.chat.id;
@@ -420,85 +364,133 @@ export class TelegramBotRunner {
       const lower = text.toLowerCase();
       const normalizedCmd = text.split(' ')[0].split('@')[0].toLowerCase();
       const firstName = msg.from?.first_name || 'Mehmon';
+      const username = msg.from?.username;
 
       // 1. Deep linking start command: /start <token>
       if (normalizedCmd === '/start' && text.includes(' ')) {
         const connToken = text.split(/\s+/).slice(1).join(' ').trim();
         if (connToken) {
           if (connToken.startsWith('c_')) {
-            const custRes = await TelegramService.handleCustomerTelegramStart(chatId, connToken, msg.from?.username);
+            const custRes = await TelegramService.handleCustomerTelegramStart(chatId, connToken, username);
+            const targetRole: BotRole = custRes.role || 'CUSTOMER';
             if (custRes.success) {
               await this.sendMessageWithMarkup(
                 token,
                 chatId,
-                'Buyurtma va katalog bo‘limlari 👇',
-                this.getMainKeyboard()
+                'Menyu bo‘limlari tayyor 👇',
+                this.getMainKeyboard(targetRole, webAppUrl)
               );
             } else {
+              const ctx = await TelegramService.resolveChatRole(chatId, username);
               await this.sendMessageWithMarkup(
                 token,
                 chatId,
                 `⚠️ *Xatolik:* ${this.escapeMarkdown(custRes.message)}`,
-                this.getMainKeyboard()
+                this.getMainKeyboard(ctx.role, webAppUrl)
               );
             }
             return;
           }
 
-          const res = await TelegramService.handleTelegramStartCommand(chatId, connToken);
+          const res = await TelegramService.handleTelegramStartCommand(chatId, connToken, { silent: true });
           if (res.success) {
             await this.sendMessageWithMarkup(
               token,
               chatId,
-              `🎉 *Tabriklaymiz!*\n\nSizning *"${this.escapeMarkdown(res.sellerName || '')}"* do‘koningiz muvaffaqiyatli ulandi!\nEndi xaridorlar shirinliklaringizga buyurtma berganda darhol shu yerga xabarnoma keladi.`,
-              this.getMainKeyboard()
+              `🎉 *Tabriklaymiz!*\n\nSizning *"${this.escapeMarkdown(res.sellerName || '')}"* do‘koningiz muvaffaqiyatli ulandi!\nEndi xaridorlar buyurtma berganda darhol shu yerga xabar keladi va pastdagi sotuvchi menyusi faollashdi 👇`,
+              this.getMainKeyboard('SELLER', webAppUrl)
             );
           } else {
+            const ctx = await TelegramService.resolveChatRole(chatId, username);
             await this.sendMessageWithMarkup(
               token,
               chatId,
-              `⚠️ *Xatolik:* ${this.escapeMarkdown(res.message)}\n\nQaytadan ulash uchun do‘kon boshqaruv panelingizdan yangi token oling.`,
-              this.getMainKeyboard()
+              `⚠️ *Xatolik:* ${this.escapeMarkdown(res.message)}\n\nQaytadan ulash uchun do‘kon boshqaruv panelingizdan yangi havola oling.`,
+              this.getMainKeyboard(ctx.role, webAppUrl)
             );
           }
           return;
         }
       }
 
-      // 1b. Handle shared phone contact for automatic customer order notifications
+      // 1b. Handle shared phone contact for automatic customer/seller order notifications
       if (msg.contact?.phone_number) {
+        if (msg.contact.user_id && msg.from?.id && msg.contact.user_id !== msg.from.id) {
+          const ctx = await TelegramService.resolveChatRole(chatId, username);
+          await this.sendMessageWithMarkup(
+            token,
+            chatId,
+            `⚠️ Iltimos, faqat o‘zingizning shaxsiy telefon raqamingizni ulashing.`,
+            this.getMainKeyboard(ctx.role, webAppUrl)
+          );
+          return;
+        }
         const linkRes = await TelegramService.linkCustomerByPhone(
           chatId,
           msg.contact.phone_number,
-          msg.from?.username
+          username
         );
+        const ctx = await TelegramService.resolveChatRole(chatId, username);
         if (linkRes.matchedCount > 0) {
           await this.sendMessageWithMarkup(
             token,
             chatId,
             `✅ *Telefon raqamingiz ulandi!*\nEndi buyurtmalaringiz holati va Yandex dastafka havolasi darhol shu botga keladi.`,
-            this.getMainKeyboard()
+            this.getMainKeyboard(ctx.role, webAppUrl)
           );
-          await this.sendMyOrders(token, chatId);
+          await this.sendMyOrders(token, chatId, username, ctx);
         } else {
           await this.sendMessageWithMarkup(
             token,
             chatId,
-            `Bu raqam bilan ro‘yxatdan o‘tgan akkaunt topilmadi. Avval saytda shu raqam bilan ro‘yxatdan o‘ting yoki saytdagi "Buyurtmalarim" bo‘limidan Telegramni ulang.`,
-            this.getMainKeyboard()
+            `Bu raqam bilan ro‘yxatdan o‘tgan akkaunt topilmadi. Pastdagi *"🔐 Kirish / Ro‘yxat"* tugmasini bosib Telegram yoki Google orqali 1 soniyada ro‘yxatdan o‘tishingiz mumkin 👇`,
+            this.getMainKeyboard(ctx.role, webAppUrl)
           );
         }
         return;
       }
 
-      // 2. Back to Main / Start command (shows 5 main buttons + website/login access)
+      // Resolve current user's role context for all menu/button interactions
+      const ctx = await TelegramService.resolveChatRole(chatId, username);
+
+      // 2. Back to Main / Start command (role-specific menu)
       if (
         normalizedCmd === '/start' ||
         text === '⬅️ Ortga qaytish' ||
         lower.includes('ortga qaytish') ||
         lower === 'bosh menyu'
       ) {
-        await this.sendWelcomeMessage(token, chatId, firstName);
+        await this.sendWelcomeMessage(token, chatId, firstName, ctx);
+        return;
+      }
+
+      // 2b. Admin-only commands & buttons
+      if (
+        normalizedCmd === '/admin' ||
+        normalizedCmd === '/stats' ||
+        text === '📊 Platforma statistikasi' ||
+        text === '👨‍🍳 Sotuvchilarni tekshirish' ||
+        text === '📦 Barcha buyurtmalar' ||
+        text === '🚩 Shikoyatlar'
+      ) {
+        if (!ctx.isAdmin) {
+          await this.sendMessageWithMarkup(
+            token,
+            chatId,
+            `⛔ Ushbu bo‘lim faqat *Administrator* hisobiga ulangan foydalanuvchilar uchun.\nAgar siz admin bo‘lsangiz, avval Web App orqali Admin hisobingizga kiring — bot avtomatik ulanadi.`,
+            this.getMainKeyboard(ctx.role, webAppUrl)
+          );
+          return;
+        }
+        if (text === '📊 Platforma statistikasi' || normalizedCmd === '/stats') {
+          await TelegramAdminHandlers.sendAdminStats(token, chatId, webAppUrl);
+        } else if (text === '📦 Barcha buyurtmalar') {
+          await TelegramAdminHandlers.sendAdminOrders(token, chatId, webAppUrl, 1);
+        } else if (text === '🚩 Shikoyatlar') {
+          await TelegramAdminHandlers.sendAdminReports(token, chatId, webAppUrl);
+        } else {
+          await TelegramAdminHandlers.sendAdminSellers(token, chatId, webAppUrl, 'PENDING', 1);
+        }
         return;
       }
 
@@ -555,16 +547,23 @@ export class TelegramBotRunner {
       if (
         normalizedCmd === '/menu' ||
         text === '🍰 Shirinliklar' ||
+        text === '🍰 Katalog & Narxlar' ||
         text === '🍰 Rasmlar bilan ko‘rish' ||
-        lower.includes('shirinlik')
+        lower.includes('shirinlik') ||
+        lower.includes('katalog')
       ) {
-        await this.sendProductsCatalog(token, chatId);
+        await this.sendProductsCatalog(token, chatId, { page: 1 });
         return;
       }
 
-      // 5. My orders
-      if (normalizedCmd === '/orders' || text === '📦 Buyurtmalarim' || lower.includes('buyurtma')) {
-        await this.sendMyOrders(token, chatId, msg.from?.username);
+      // 5. My orders / Seller incoming orders
+      if (
+        normalizedCmd === '/orders' ||
+        text === '📦 Buyurtmalarim' ||
+        text === '📥 Kelgan buyurtmalar' ||
+        lower.includes('buyurtma')
+      ) {
+        await this.sendMyOrders(token, chatId, username, ctx);
         return;
       }
 
@@ -575,7 +574,7 @@ export class TelegramBotRunner {
         lower.includes('qandolatchi') ||
         lower.includes('sotuvchi')
       ) {
-        await this.sendSellerMenu(token, chatId);
+        await this.sendSellerMenu(token, chatId, 1, ctx);
         return;
       }
 
@@ -586,20 +585,27 @@ export class TelegramBotRunner {
         text === '🌐 Saytni ochish & Login' ||
         lower.includes('saytni ochish') ||
         lower.includes('ilovani ochish') ||
-        lower.includes('login')
+        lower.includes('login') ||
+        lower.includes('kirish')
       ) {
-        await this.sendSiteAndLoginMenu(token, chatId);
+        await this.sendSiteAndLoginMenu(token, chatId, ctx);
         return;
       }
 
       // 8. Help & About
-      if (normalizedCmd === '/help' || lower.includes('haqimizda') || lower.includes('yordam')) {
-        await this.sendHelpMessage(token, chatId);
+      if (
+        normalizedCmd === '/help' ||
+        text === 'ℹ️ Bot haqida & Yordam' ||
+        lower.includes('haqimizda') ||
+        lower.includes('haqida') ||
+        lower.includes('yordam')
+      ) {
+        await this.sendHelpMessage(token, chatId, ctx);
         return;
       }
 
-      // Default fallback returns main 5-button menu
-      await this.sendWelcomeMessage(token, chatId, firstName);
+      // Default fallback returns role-specific main menu
+      await this.sendWelcomeMessage(token, chatId, firstName, ctx);
     } else if (update.callback_query) {
       const cb = update.callback_query;
       const chatId = cb.message?.chat.id;
@@ -617,14 +623,52 @@ export class TelegramBotRunner {
         return;
       }
 
+      // Handle Admin moderation/stats callbacks
+      if (data.startsWith('admin_')) {
+        const ctx = await TelegramService.resolveChatRole(chatId, cb.from?.username);
+        const adminUser = ctx.users.find((u) => u.role === 'ADMIN');
+        if (!ctx.isAdmin || !adminUser) {
+          await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              callback_query_id: cb.id,
+              text: '⛔ Faqat Administratorlar uchun ruxsat berilgan.',
+              show_alert: true,
+            }),
+          }).catch(() => {});
+          return;
+        }
+        await TelegramAdminHandlers.handleAdminCallback(
+          token,
+          cb.id,
+          chatId,
+          cb.message?.message_id,
+          data,
+          adminUser.id,
+          webAppUrl
+        );
+        return;
+      }
+
       await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ callback_query_id: cb.id }),
-      });
+      }).catch(() => {});
+
+      const ctx = await TelegramService.resolveChatRole(chatId, cb.from?.username);
 
       if (data === 'open_menu') {
-        await this.sendProductsCatalog(token, chatId);
+        await this.sendProductsCatalog(token, chatId, { page: 1 });
+      } else if (data.startsWith('menu_page:')) {
+        const [, pageStr, sellerIdRaw] = data.split(':');
+        const page = Math.max(1, Number(pageStr) || 1);
+        const sellerId = sellerIdRaw?.trim() || undefined;
+        await this.sendProductsCatalog(token, chatId, { page, sellerId });
+      } else if (data.startsWith('sellers_page:')) {
+        const page = Math.max(1, Number(data.split(':')[1]) || 1);
+        await this.sendSellerMenu(token, chatId, page, ctx);
       } else if (data === 'open_prices') {
         await this.sendPricesCatalog(token, chatId, { order: 'asc' });
       } else if (data === 'price_filter_prompt') {
@@ -642,16 +686,16 @@ export class TelegramBotRunner {
         });
       } else if (data.startsWith('seller_products:')) {
         const sellerId = data.replace('seller_products:', '').trim();
-        await this.sendProductsCatalog(token, chatId, sellerId);
+        await this.sendProductsCatalog(token, chatId, { sellerId, page: 1 });
       } else if (data === 'open_help') {
-        await this.sendHelpMessage(token, chatId);
+        await this.sendHelpMessage(token, chatId, ctx);
       } else if (data === 'open_main') {
-        await this.sendWelcomeMessage(token, chatId, cb.from?.first_name || 'Mehmon');
+        await this.sendWelcomeMessage(token, chatId, cb.from?.first_name || 'Mehmon', ctx);
       } else if (data === 'link_customer_notifications') {
         await this.sendMessageWithMarkup(
           token,
           chatId,
-          `📲 *Buyurtma holati va Yandex link xabarlarini yoqish*\n\nSaytda ro‘yxatdan o‘tgan telefon raqamingizni ulash uchun quyidagi tugmani bosing (yoki saytdagi *Buyurtmalarim* sahifasidagi "Telegram botga ulanish" tugmasini bosing):`,
+          `📲 *Buyurtma holati va Yandex link xabarlarini yoqish*\n\nSaytda ro‘yxatdan o‘tgan telefon raqamingizni ulash uchun quyidagi tugmani bosing (yoki Web App ichida Telegram / Google bilan kiring):`,
           {
             keyboard: [
               [{ text: '📱 Telefon raqamni ulash', request_contact: true }],
@@ -820,63 +864,156 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Sends the primary Sweet CANDY Main Menu (5 clickable bottom buttons + inline site/login actions)
+   * Sends role-aware primary Sweet CANDY Main Menu
    */
-  private static async sendWelcomeMessage(token: string, chatId: number, firstName: string) {
+  private static async sendWelcomeMessage(
+    token: string,
+    chatId: number,
+    firstName: string,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const roleCtx = ctx || (await TelegramService.resolveChatRole(chatId));
     const safeName = this.escapeMarkdown(firstName || 'Mehmon');
 
-    const welcomeText =
-      `🍭 *Sweet CANDY — Shirinliklar va Tortlar Platformasi*\n\n` +
-      `Assalomu alaykum, *${safeName}*! Sweet CANDY rasmiy Telegram botiga xush kelibsiz.\n\n` +
-      `ℹ️ *Bot haqida ma’lumot va bo‘limlar:*\n` +
-      `• *🍰 Shirinliklar* (/menu) — Barcha shirinliklarni rasmi va tarkibi bilan ko‘rish\n` +
-      `• *💰 Narxlar* (/prices) — Shirinliklar va ularning narxlar ro‘yxati\n` +
-      `• *📦 Buyurtmalarim* (/orders) — Buyurtmalaringiz holatini kuzatish\n` +
-      `• *👨‍🍳 Qandolatchi kabineti* (/seller) — Do‘kon boshqaruvi va buyurtma xabarnomalari\n` +
-      `• *🌐 Saytni ochish & Login* (/app) — Saytga kirish, akkauntga login qilish va ro‘yxatdan o‘tish\n\n` +
-      `🌐 *Sayt:* ${webAppUrl}\n` +
-      `📞 *Aloqa:* +998 71 200 00 00`;
+    let welcomeText = '';
+    let inlineMarkup: any = {};
 
-    const inlineMarkup = {
-      inline_keyboard: [
-        [
-          { text: '🚀 Saytni ochish (Web App)', web_app: { url: webAppUrl } },
-          { text: '🔐 Login (Kirish)', web_app: { url: `${webAppUrl}/login` } },
+    if (roleCtx.role === 'ADMIN') {
+      welcomeText =
+        `🛡️ *Sweet CANDY — Administrator Kabineti*\n\n` +
+        `Assalomu alaykum, *${safeName}*! Siz Admin sifatida ulangansiz.\n\n` +
+        `• *👨‍🍳 Sotuvchilarni tekshirish* (/admin) — Yangi do‘konlarni tasdiqlash yoki rad etish\n` +
+        `• *📊 Platforma statistikasi* (/stats) — Foydalanuvchilar, buyurtmalar va tushum\n` +
+        `• *📦 Barcha buyurtmalar* — Platformadagi barcha buyurtmalarni nazorat qilish\n` +
+        `• *🚩 Shikoyatlar* — Foydalanuvchi murojaatlarini hal qilish\n` +
+        `• *🍰 Shirinliklar / 💰 Narxlar* — Katalog va narxlarni ko‘rish`;
+
+      inlineMarkup = {
+        inline_keyboard: [
+          [
+            { text: '🛡️ Admin Panel (Web App)', web_app: { url: `${webAppUrl}/admin` } },
+            { text: '⏳ Sotuvchilarni tekshirish', callback_data: 'admin_sellers:PENDING:1' },
+          ],
+          [
+            { text: '📦 Barcha buyurtmalar', callback_data: 'admin_orders:1' },
+            { text: '🚩 Shikoyatlar', callback_data: 'admin_reports' },
+          ],
+          [
+            { text: '🍰 Shirinliklar', callback_data: 'open_menu' },
+            { text: '💰 Narxlar', callback_data: 'open_prices' },
+          ],
         ],
-        [
-          { text: '🍰 Shirinliklar', callback_data: 'open_menu' },
-          { text: '💰 Narxlar', callback_data: 'open_prices' },
+      };
+    } else if (roleCtx.role === 'SELLER') {
+      const storeName = roleCtx.sellerProfile?.storeName
+        ? ` (*${this.escapeMarkdown(roleCtx.sellerProfile.storeName)}*)`
+        : '';
+      const approvalText =
+        roleCtx.sellerProfile?.approvalStatus === 'APPROVED'
+          ? '✅ Tasdiqlangan do‘kon'
+          : '⏳ Admin tekshiruvida';
+
+      welcomeText =
+        `👨‍🍳 *Sweet CANDY — Qandolatchi Kabineti${storeName}*\n` +
+        `📌 Holat: ${approvalText}\n\n` +
+        `Assalomu alaykum, *${safeName}*! Do‘koningizni boshqarish bo‘limlari:\n` +
+        `• *📥 Kelgan buyurtmalar* (/orders) — Buyurtmalarni qabul qilish va Yandex link yuborish\n` +
+        `• *➕ Shirinlik qo‘shish* — Yangi tort/shirinlik joylash\n` +
+        `• *📊 Sotuvchi Paneli* — Daromad va do‘kon statistikasi\n` +
+        `• *🍰 Katalog & Narxlar* — Platforma mahsulotlari`;
+
+      inlineMarkup = {
+        inline_keyboard: [
+          [
+            { text: '📊 Sotuvchi Paneli (Web App)', web_app: { url: `${webAppUrl}/seller/dashboard` } },
+            { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
+          ],
+          [
+            { text: '📦 Kelgan buyurtmalar', web_app: { url: `${webAppUrl}/seller/orders` } },
+            { text: '🍰 Katalog', callback_data: 'open_menu' },
+          ],
         ],
-        [
-          { text: 'ℹ️ Bot haqida & Yordam', callback_data: 'open_help' },
+      };
+    } else if (roleCtx.role === 'CUSTOMER') {
+      welcomeText =
+        `🍭 *Sweet CANDY — Xaridor Kabineti*\n\n` +
+        `Assalomu alaykum, *${safeName}*! Akkauntingiz botga ulangan.\n\n` +
+        `• *🍰 Shirinliklar* (/menu) — Tortlar va pishiriqlar katalogi\n` +
+        `• *💰 Narxlar* (/prices) — Narx va byudjet bo‘yicha tanlash\n` +
+        `• *📦 Buyurtmalarim* (/orders) — Buyurtma holati va Yandex dastafka\n` +
+        `• *🛒 Savatcha / Sayt* — Web App orqali tezkor buyurtma`;
+
+      inlineMarkup = {
+        inline_keyboard: [
+          [
+            { text: '🚀 Saytni ochish (Web App)', web_app: { url: webAppUrl } },
+            { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
+          ],
+          [
+            { text: '🍰 Shirinliklar', callback_data: 'open_menu' },
+            { text: '💰 Narxlar', callback_data: 'open_prices' },
+          ],
         ],
-      ],
-    };
+      };
+    } else {
+      welcomeText =
+        `🍭 *Sweet CANDY — Shirinliklar va Tortlar Platformasi*\n\n` +
+        `Assalomu alaykum, *${safeName}*! Sweet CANDY rasmiy Telegram botiga xush kelibsiz.\n\n` +
+        `📲 *Tezkor kirish:* Saytni ochib **Telegram** yoki **Google** hisobingiz bilan 1 soniyada ro‘yxatdan o‘ting — bot akkauntingizga avtomatik ulanadi!\n\n` +
+        `ℹ️ *Bot haqida ma’lumot va bo‘limlar:*\n` +
+        `• *🍰 Shirinliklar* (/menu) — Barcha shirinliklar rasm va tarkibi bilan\n` +
+        `• *💰 Narxlar* (/prices) — Narxlar va byudjet bo‘yicha qidiruv\n` +
+        `• *📦 Buyurtmalarim* (/orders) — Buyurtmalar holatini kuzatish\n` +
+        `• *👨‍🍳 Qandolatchi kabineti* (/seller) — Qandolatchilar va do‘kon boshqaruvi\n` +
+        `• *🌐 Saytni ochish & Login* (/app) — Telegram va Google orqali kirish`;
+
+      inlineMarkup = {
+        inline_keyboard: [
+          [
+            { text: '🚀 Saytni ochish (Web App)', web_app: { url: webAppUrl } },
+            { text: '🔐 Telegram / Google kirish', web_app: { url: `${webAppUrl}/login` } },
+          ],
+          [
+            { text: '📝 Ro‘yxatdan o‘tish', web_app: { url: `${webAppUrl}/register` } },
+            { text: '📱 Raqamni ulash', callback_data: 'link_customer_notifications' },
+          ],
+          [
+            { text: '🍰 Shirinliklar', callback_data: 'open_menu' },
+            { text: '💰 Narxlar', callback_data: 'open_prices' },
+          ],
+        ],
+      };
+    }
 
     await this.sendMessageWithMarkup(token, chatId, welcomeText, inlineMarkup);
     await this.sendMessageWithMarkup(
       token,
       chatId,
-      '👇 Pastdagi 5 ta asosiy tugmadan kerakli bo‘limni tanlang:',
-      this.getMainKeyboard()
+      '👇 Pastdagi menyudan kerakli bo‘limni tanlang:',
+      this.getMainKeyboard(roleCtx.role, webAppUrl)
     );
   }
 
   /**
-   * Sends Site & Login section with 4 contextual bottom buttons
+   * Sends Site & Login section with contextual bottom buttons
    */
-  private static async sendSiteAndLoginMenu(token: string, chatId: number) {
+  private static async sendSiteAndLoginMenu(
+    token: string,
+    chatId: number,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const role = ctx?.role || 'GUEST';
     const text =
-      `🌐 *Saytni ochish va Tizimga kirish (Login)*\n\n` +
-      `Sayt orqali to‘liq katalogni ko‘rishingiz, akkauntingizga kirishingiz (Login) yoki yangi xaridor/qandolatchi sifatida ro‘yxatdan o‘tishingiz mumkin:`;
+      `🌐 *Saytni ochish va Tizimga kirish*\n\n` +
+      `Sayt orqali to‘liq katalogni ko‘rishingiz, **Telegram** yoki **Google** hisobingiz bilan kirishingiz va ro‘yxatdan o‘tishingiz mumkin (bot avtomatik ulanadi):`;
 
     const inlineMarkup = {
       inline_keyboard: [
         [
           { text: '🚀 Saytni ochish (Web App)', web_app: { url: webAppUrl } },
-          { text: '🔐 Login (Tizimga kirish)', web_app: { url: `${webAppUrl}/login` } },
+          { text: '🔐 Kirish (Telegram / Google)', web_app: { url: `${webAppUrl}/login` } },
         ],
         [
           { text: '🛍️ Xaridor sifatida ro‘yxat', web_app: { url: `${webAppUrl}/register/customer` } },
@@ -890,7 +1027,7 @@ export class TelegramBotRunner {
       token,
       chatId,
       'Sayt va kirish bo‘limi tugmalari 👇',
-      this.getSiteLoginKeyboard(webAppUrl)
+      role === 'GUEST' ? this.getSiteLoginKeyboard(webAppUrl) : this.getMainKeyboard(role, webAppUrl)
     );
   }
 
@@ -1148,14 +1285,14 @@ export class TelegramBotRunner {
         ],
       });
 
-      // When user explicitly filters by a custom price/budget, also send each matching sweet with photo & full details
+      // When user explicitly filters by a custom price/budget, also send matching sweets with photo & full details (capped at 6 to avoid flood limits)
       if (options?.sendCards) {
-        for (const prod of products.slice(0, 15)) {
+        for (const prod of products.slice(0, 6)) {
           await this.sendProductCard(token, chatId, prod, webAppUrl);
         }
       }
 
-      await this.sendMessageWithMarkup(token, chatId, 'Narxlar bo‘limi (4 ta tugma) 👇', pricesKeyboard);
+      await this.sendMessageWithMarkup(token, chatId, 'Narxlar bo‘limi tugmalari 👇', pricesKeyboard);
     } catch (err: any) {
       console.error('Error fetching prices for Telegram bot:', err);
       await this.sendMessageWithMarkup(token, chatId, `Narxlarni yuklashda xatolik yuz berdi. Sayt: ${webAppUrl}/explore`, pricesKeyboard);
@@ -1163,23 +1300,32 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Sends ALL products (or products of one specific seller) with uploaded photos & ALL site details
+   * Sends paginated products (5 per page) with uploaded photos & ALL site details
    */
-  private static async sendProductsCatalog(token: string, chatId: number, sellerId?: string) {
+  private static async sendProductsCatalog(
+    token: string,
+    chatId: number,
+    options?: { sellerId?: string; page?: number }
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
     const productsKeyboard = this.getProductsKeyboard(webAppUrl);
+    const page = Math.max(1, options?.page || 1);
+    const pageSize = 5;
+    const sellerId = options?.sellerId;
 
     try {
-      const products = await prisma.product.findMany({
-        where: {
-          isHiddenByAdmin: false,
-          availabilityStatus: { not: 'UNAVAILABLE' },
-          ...(sellerId ? { sellerId } : {}),
-          seller: {
-            approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
-            user: { status: 'ACTIVE' },
-          },
+      const where: any = {
+        isHiddenByAdmin: false,
+        availabilityStatus: { not: 'UNAVAILABLE' },
+        ...(sellerId ? { sellerId } : {}),
+        seller: {
+          approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
+          user: { status: 'ACTIVE' },
         },
+      };
+
+      const rawProducts = await prisma.product.findMany({
+        where,
         include: {
           seller: true,
           category: true,
@@ -1189,8 +1335,12 @@ export class TelegramBotRunner {
           },
         },
         orderBy: [{ createdAt: 'desc' }],
-        take: 100,
+        skip: (page - 1) * pageSize,
+        take: pageSize + 1,
       });
+
+      const hasNextPage = rawProducts.length > pageSize;
+      const products = rawProducts.slice(0, pageSize);
 
       if (!products || products.length === 0) {
         await this.sendMessage(
@@ -1203,13 +1353,14 @@ export class TelegramBotRunner {
             ],
           }
         );
-        await this.sendMessageWithMarkup(token, chatId, 'Shirinliklar bo‘limi (4 ta tugma) 👇', productsKeyboard);
+        await this.sendMessageWithMarkup(token, chatId, 'Shirinliklar bo‘limi tugmalari 👇', productsKeyboard);
         return;
       }
 
-      const titlePrefix = sellerId && products[0]?.seller?.storeName
-        ? `🏪 *"${this.escapeMarkdown(products[0].seller.storeName)}" shirinliklari (${products.length} ta):*`
-        : `✨ *Saytdagi barcha shirinliklarimiz (${products.length} ta):*`;
+      const titlePrefix =
+        sellerId && products[0]?.seller?.storeName
+          ? `🏪 *"${this.escapeMarkdown(products[0].seller.storeName)}" shirinliklari (${products.length} ta):*`
+          : `✨ *Saytdagi shirinliklar (Sahifa ${page}):*`;
 
       await this.sendMessage(
         token,
@@ -1221,10 +1372,30 @@ export class TelegramBotRunner {
         await this.sendProductCard(token, chatId, prod, webAppUrl);
       }
 
+      const navRow: any[] = [];
+      if (page > 1) {
+        navRow.push({ text: '⬅️ Oldingi', callback_data: `menu_page:${page - 1}:${sellerId || ''}` });
+      }
+      if (hasNextPage) {
+        navRow.push({
+          text: `➡️ Keyingi (${page + 1}-sahifa)`,
+          callback_data: `menu_page:${page + 1}:${sellerId || ''}`,
+        });
+      }
+
+      if (navRow.length > 0) {
+        await this.sendMessageWithMarkup(token, chatId, `Sahifa ${page} — ko‘proq ko‘rish 👇`, {
+          inline_keyboard: [
+            navRow,
+            [{ text: '🛍️ To‘liq katalog (Sayt)', web_app: { url: `${webAppUrl}/explore` } }],
+          ],
+        });
+      }
+
       await this.sendMessageWithMarkup(
         token,
         chatId,
-        'Shirinliklar bo‘limi (4 ta tugma) 👇',
+        'Shirinliklar bo‘limi tugmalari 👇',
         productsKeyboard
       );
     } catch (err: any) {
@@ -1241,36 +1412,19 @@ export class TelegramBotRunner {
   /**
    * Sends ALL orders linked to this Telegram user (customer orders + seller incoming orders) with product photos & full details
    */
-  private static async sendMyOrders(token: string, chatId: number, telegramUsername?: string) {
+  private static async sendMyOrders(
+    token: string,
+    chatId: number,
+    telegramUsername?: string,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
-    const ordersKeyboard = this.getOrdersKeyboard(webAppUrl);
+    const roleCtx = ctx || (await TelegramService.resolveChatRole(chatId, telegramUsername));
+    const ordersKeyboard = this.getOrdersKeyboard(webAppUrl, roleCtx.role);
 
     try {
-      const chatBigInt = BigInt(chatId);
-
-      // Auto-match by telegramUsername if not yet linked by chatId
-      if (telegramUsername) {
-        await prisma.user.updateMany({
-          where: {
-            telegramChatId: null,
-            telegramUsername: { equals: telegramUsername, mode: 'insensitive' },
-          },
-          data: { telegramChatId: chatBigInt },
-        }).catch(() => {});
-      }
-
-      const [linkedUsers, linkedSeller] = await Promise.all([
-        prisma.user.findMany({
-          where: { telegramChatId: chatBigInt },
-          select: { id: true, firstName: true },
-        }),
-        prisma.sellerProfile.findFirst({
-          where: { telegramChatId: chatBigInt },
-          select: { id: true, storeName: true },
-        }),
-      ]);
-
-      const userIds = linkedUsers.map((u) => u.id);
+      const userIds = roleCtx.users.map((u) => u.id);
+      const linkedSeller = roleCtx.sellerProfile;
 
       if (userIds.length > 0 || linkedSeller) {
         const orClauses: any[] = [];
@@ -1292,29 +1446,36 @@ export class TelegramBotRunner {
             },
           },
           orderBy: { createdAt: 'desc' },
-          take: 15,
+          take: 10,
         });
 
         if (orders.length === 0) {
           await this.sendMessageWithMarkup(
             token,
             chatId,
-            `📦 *Buyurtmalaringiz hozircha yo‘q.*\n\nSayt yoki menyudan birinchi shirinligingizni buyurtma qilishingiz mumkin!`,
+            linkedSeller
+              ? `📦 *Hozircha do‘koningizga yangi buyurtma kelmagan.*\n\nShirinliklaringizni saytdan boshqarishingiz mumkin:`
+              : `📦 *Buyurtmalaringiz hozircha yo‘q.*\n\nSayt yoki menyudan birinchi shirinligingizni buyurtma qilishingiz mumkin!`,
             {
-              inline_keyboard: [
-                [{ text: '🍰 Shirinliklarni ko‘rish', callback_data: 'open_menu' }],
-                [{ text: '🛍️ Saytda buyurtma berish', web_app: { url: `${webAppUrl}/explore` } }],
-              ],
+              inline_keyboard: linkedSeller
+                ? [
+                    [{ text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } }],
+                    [{ text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } }],
+                  ]
+                : [
+                    [{ text: '🍰 Shirinliklarni ko‘rish', callback_data: 'open_menu' }],
+                    [{ text: '🛍️ Saytda buyurtma berish', web_app: { url: `${webAppUrl}/explore` } }],
+                  ],
             }
           );
-          await this.sendMessageWithMarkup(token, chatId, 'Buyurtmalar bo‘limi (4 ta tugma) 👇', ordersKeyboard);
+          await this.sendMessageWithMarkup(token, chatId, 'Buyurtmalar bo‘limi tugmalari 👇', ordersKeyboard);
           return;
         }
 
         await this.sendMessage(
           token,
           chatId,
-          `📦 *Barcha buyurtmalaringiz (${orders.length} ta):*\nHar bir buyurtma rasmi, tarkibi va holati bilan 👇`
+          `📦 *Oxirgi buyurtmalar (${orders.length} ta):*\nHar bir buyurtma rasmi, tarkibi va holati bilan 👇`
         );
 
         for (const ord of orders) {
@@ -1397,13 +1558,13 @@ export class TelegramBotRunner {
       } else {
         const text =
           `📦 *Sizning buyurtmalaringiz*\n\n` +
-          `Barcha buyurtmalaringizni rasmlari, tayyorlanish holati va *Yandex dastafka havolasini* shu botda ko‘rish uchun telefon raqamingizni ulang:`;
+          `Buyurtmalaringizni ko‘rish va Telegram bildirishnomalarni yoqish uchun saytga **Telegram** yoki **Google** bilan kiring, yoki telefon raqamingizni ulang:`;
 
         const inlineMarkup = {
           inline_keyboard: [
-            [{ text: '🔔 Telegram xabarnomalarni yoqish', callback_data: 'link_customer_notifications' }],
+            [{ text: '🔐 Telegram / Google bilan kirish', web_app: { url: `${webAppUrl}/login` } }],
+            [{ text: '🔔 Telefon raqamni ulash', callback_data: 'link_customer_notifications' }],
             [{ text: '📦 Buyurtmalarimni ko‘rish (Sayt)', web_app: { url: `${webAppUrl}/account/orders` } }],
-            [{ text: '🛍️ Yangi shirinlik buyurtma qilish', web_app: { url: webAppUrl } }],
           ],
         };
 
@@ -1413,7 +1574,7 @@ export class TelegramBotRunner {
       await this.sendMessageWithMarkup(
         token,
         chatId,
-        'Buyurtmalar bo‘limi (4 ta tugma) 👇',
+        'Buyurtmalar bo‘limi tugmalari 👇',
         ordersKeyboard
       );
     } catch (err: any) {
@@ -1428,20 +1589,28 @@ export class TelegramBotRunner {
   }
 
   /**
-   * Sends ALL confectioners / bakery cabinets with their uploaded photos & full details + Seller controls
+   * Sends paginated confectioners / bakery cabinets + Seller controls
    */
-  private static async sendSellerMenu(token: string, chatId: number) {
+  private static async sendSellerMenu(
+    token: string,
+    chatId: number,
+    page = 1,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
     const sellerKeyboard = this.getSellerKeyboard(webAppUrl);
+    const pageSize = 5;
+    const roleCtx = ctx || (await TelegramService.resolveChatRole(chatId));
 
     try {
-      const chatBigInt = BigInt(chatId);
-      const [sellers, myConnectedStore] = await Promise.all([
+      const where = {
+        approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] as any },
+        user: { status: 'ACTIVE' as any },
+      };
+
+      const [rawSellers, myConnectedStore] = await Promise.all([
         prisma.sellerProfile.findMany({
-          where: {
-            approvalStatus: { notIn: ['REJECTED', 'SUSPENDED'] },
-            user: { status: 'ACTIVE' },
-          },
+          where,
           include: {
             user: {
               select: { firstName: true, lastName: true, phone: true },
@@ -1459,17 +1628,25 @@ export class TelegramBotRunner {
             },
           },
           orderBy: [{ ratingAverage: 'desc' }, { createdAt: 'desc' }],
-          take: 50,
+          skip: (page - 1) * pageSize,
+          take: pageSize + 1,
         }),
-        prisma.sellerProfile.findFirst({
-          where: { telegramChatId: chatBigInt },
-          include: {
-            _count: { select: { products: true, orders: true } },
-          },
-        }),
+        roleCtx.sellerProfile
+          ? prisma.sellerProfile
+              .findUnique({
+                where: { id: roleCtx.sellerProfile.id },
+                include: {
+                  _count: { select: { products: true, orders: true } },
+                },
+              })
+              .catch(() => null)
+          : null,
       ]);
 
-      if (myConnectedStore) {
+      const hasNextPage = rawSellers.length > pageSize;
+      const sellers = rawSellers.slice(0, pageSize);
+
+      if (page === 1 && myConnectedStore) {
         await this.sendMessageWithMarkup(
           token,
           chatId,
@@ -1491,7 +1668,7 @@ export class TelegramBotRunner {
         await this.sendMessage(
           token,
           chatId,
-          `👨‍🍳 *Platformadagi barcha qandolatchilik kabinetlari (${sellers.length} ta):*\nHar bir qandolatchining rasmi, manzili, telefoni va shirinliklari 👇`
+          `👨‍🍳 *Platformadagi qandolatchilik kabinetlari (Sahifa ${page}):*`
         );
 
         for (const s of sellers) {
@@ -1505,7 +1682,7 @@ export class TelegramBotRunner {
             .join(', ');
           const phoneText = s.showPublicPhone && s.publicPhone
             ? this.escapeMarkdown(s.publicPhone)
-            : s.user?.phone
+            : s.user?.phone && !s.user.phone.startsWith('tg_') && !s.user.phone.startsWith('google_')
               ? this.escapeMarkdown(s.user.phone)
               : '';
 
@@ -1557,6 +1734,15 @@ export class TelegramBotRunner {
             await this.sendLongMessageWithMarkup(token, chatId, caption, storeMarkup);
           }
         }
+
+        const navRow: any[] = [];
+        if (page > 1) navRow.push({ text: '⬅️ Oldingi', callback_data: `sellers_page:${page - 1}` });
+        if (hasNextPage) navRow.push({ text: `➡️ Keyingi (${page + 1}-sahifa)`, callback_data: `sellers_page:${page + 1}` });
+        if (navRow.length > 0) {
+          await this.sendMessageWithMarkup(token, chatId, `Qandolatchilar • Sahifa ${page}`, {
+            inline_keyboard: [navRow],
+          });
+        }
       }
 
       const cabinetText =
@@ -1582,7 +1768,7 @@ export class TelegramBotRunner {
       await this.sendMessageWithMarkup(
         token,
         chatId,
-        'Qandolatchi kabineti (4 ta tugma) 👇',
+        'Qandolatchi kabineti tugmalari 👇',
         sellerKeyboard
       );
     } catch (err: any) {
@@ -1599,14 +1785,19 @@ export class TelegramBotRunner {
   /**
    * Sends help & contact info
    */
-  private static async sendHelpMessage(token: string, chatId: number) {
+  private static async sendHelpMessage(
+    token: string,
+    chatId: number,
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+  ) {
     const webAppUrl = this.getWebAppBaseUrl();
+    const role = ctx?.role || 'GUEST';
 
     const text =
       `ℹ️ *Sweet CANDY haqida va Yordam*\n\n` +
       `Sweet CANDY — uy qandolatchilari, shirinlik ustalari va shirinlik ixlosmandlarini birlashtiruvchi zamonaviy platforma.\n\n` +
       `🧁 *Qanday buyurtma beriladi?*\n` +
-      `1. "Saytni ochish" tugmasini bosing\n` +
+      `1. "Saytni ochish" tugmasini bosing va Telegram/Google orqali kiring\n` +
       `2. O‘zingizga yoqqan shirinlikni savatchaga qo‘shing\n` +
       `3. Yetkazib berish sanasi va manzilini kiritib buyurtmani tasdiqlang\n` +
       `4. Qandolatchi buyurtmangizni qabul qiladi va tayyorlaydi!\n\n` +
@@ -1627,8 +1818,8 @@ export class TelegramBotRunner {
     await this.sendMessageWithMarkup(
       token,
       chatId,
-      'Sayt va yordam tugmalari (4 ta tugma) 👇',
-      this.getSiteLoginKeyboard(webAppUrl)
+      'Menyu tugmalari 👇',
+      role === 'GUEST' ? this.getSiteLoginKeyboard(webAppUrl) : this.getMainKeyboard(role, webAppUrl)
     );
   }
 

@@ -47,7 +47,13 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (user) {
       setCustomerName((prev) => prev || `${user.firstName || ''} ${user.lastName || ''}`.trim());
-      setCustomerPhone((prev) => prev || user.phone || '');
+      const realPhone =
+        user.phone && !user.phone.startsWith('tg_') && !user.phone.startsWith('google_')
+          ? user.phone
+          : '';
+      if (realPhone) {
+        setCustomerPhone((prev) => prev || realPhone);
+      }
     }
   }, [user]);
 

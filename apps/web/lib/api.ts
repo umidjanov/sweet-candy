@@ -1,4 +1,4 @@
-function getApiBase(): string {
+export function getApiBase(): string {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
 
@@ -40,17 +40,18 @@ export class ApiError extends Error {
 
 export async function apiClient<T = any>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit & { skipAuthRedirect?: boolean } = {}
 ): Promise<T> {
+  const { skipAuthRedirect, ...fetchOptions } = options;
   const apiBase = getApiBase();
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${apiBase}${cleanEndpoint}`;
-  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
 
   const headers: Record<string, string> = {
     ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
     'Bypass-Tunnel-Reminder': 'true',
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (typeof window !== 'undefined') {
@@ -63,7 +64,7 @@ export async function apiClient<T = any>(
   let response: Response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       credentials: 'include',
     });
@@ -89,7 +90,8 @@ export async function apiClient<T = any>(
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    if (response.status === 401 && typeof window !== 'undefined') {
+    const isAuthEndpoint = cleanEndpoint.startsWith('/auth/login') || cleanEndpoint.startsWith('/auth/refresh');
+    if (response.status === 401 && typeof window !== 'undefined' && !skipAuthRedirect && !isAuthEndpoint) {
       localStorage.removeItem('sweetmarket_access_token');
       localStorage.removeItem('sweetmarket_login_time');
       if (!window.location.pathname.startsWith('/login')) {

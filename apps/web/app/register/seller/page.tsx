@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { EmailField, EmailValidationState, saveRecentEmail } from '@/components/ui/email-field';
 import { useAuth } from '@/lib/auth-context';
 import { useTranslation } from '@/lib/i18n';
+import { SocialAuthSection } from '@/components/auth/SocialAuthSection';
 
 export default function SellerRegisterPage() {
   const router = useRouter();
@@ -245,6 +246,8 @@ export default function SellerRegisterPage() {
             {t.auth.submitSellerApplication} <ArrowRight className="w-4 h-4 ml-1" />
           </Button>
         </form>
+
+        <SocialAuthSection mode="seller" redirect="/seller/dashboard" />
 
         <p className="text-xs text-center text-[#817781] pt-4 border-t border-[#EEE6E9]">
           {t.auth.alreadyHaveAccount}{' '}

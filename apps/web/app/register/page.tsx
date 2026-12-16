@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { ShoppingBag, Store, ArrowRight, Cake } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n';
+import { SocialAuthSection } from '@/components/auth/SocialAuthSection';
 
 export default function RegisterChoicePage() {
   const { t } = useTranslation();
@@ -65,6 +66,10 @@ export default function RegisterChoicePage() {
               {t.auth.continueAsSeller} <ArrowRight className="w-4 h-4" />
             </div>
           </Link>
+        </div>
+
+        <div className="max-w-md mx-auto bg-white rounded-3xl p-6 border border-[#EEE6E9] shadow-soft text-left">
+          <SocialAuthSection mode="customer" redirect="/" />
         </div>
 
         <p className="text-xs text-[#817781]">

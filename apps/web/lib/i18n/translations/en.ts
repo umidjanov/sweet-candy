@@ -135,6 +135,8 @@ export const en = {
     passwordsDoNotMatch: 'Passwords do not match',
     alreadyHaveAccount: 'Already have an account?',
     logInHere: 'Log in here',
+    forgotPasswordLink: 'Forgot password?',
+    passwordResetSuccess: 'Your password has been updated. You can now sign in with your new password.',
   },
   productDetail: {
     notFoundTitle: 'Dessert Not Found',

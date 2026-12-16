@@ -2,6 +2,16 @@ import crypto from 'crypto';
 import { OrderStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { env, getPublicAppUrl } from '../../config/env';
+import { BotRole, buildRoleMainKeyboard } from './telegram-keyboards';
+
+export interface VerifiedWebAppUser {
+  telegramId: string;
+  firstName: string;
+  lastName?: string;
+  username?: string;
+  languageCode?: string;
+  authDate?: number;
+}
 
 export class TelegramService {
   /**
@@ -17,6 +27,31 @@ export class TelegramService {
 
   private static getBotUsername(): string {
     return (process.env.TELEGRAM_BOT_USERNAME || env.TELEGRAM_BOT_USERNAME || 'sweet_candy_uz_bot').replace(/^@/, '');
+  }
+
+  static getBotUrl(): string {
+    return `https://t.me/${this.getBotUsername()}`;
+  }
+
+  static async sendPasswordResetCode(
+    chatId: string | number | bigint,
+    code: string,
+    firstName?: string
+  ): Promise<{ delivered: boolean; reason?: string }> {
+    const greeting = firstName ? `Salom, ${this.escapeMarkdown(firstName)}!` : 'Salom!';
+    const text =
+      `🔐 *Parolni tiklash kodi*\n\n` +
+      `${greeting}\n` +
+      `Sweet CANDY hisobingiz parolini yangilash uchun tasdiqlash kodi:\n\n` +
+      `👉 *${code}*\n\n` +
+      `⏳ Kod *10 daqiqa* davomida amal qiladi.\n` +
+      `Agar siz bu so‘rovni yubormagan bo‘lsangiz, ushbu xabarni e’tiborsiz qoldiring.`;
+
+    const result = await this.sendDirectMessage(chatId, text);
+    if (!result.ok) {
+      return { delivered: false, reason: result.description || 'TELEGRAM_SEND_FAILED' };
+    }
+    return { delivered: true };
   }
 
   /**
@@ -73,7 +108,7 @@ export class TelegramService {
     return cleanId;
   }
 
-  static verifyWebAppInitData(initData: string): { telegramId: string; username?: string } | null {
+  static verifyWebAppInitData(initData: string, maxAgeSec = 24 * 60 * 60): VerifiedWebAppUser | null {
     const botToken = this.getBotToken();
     if (!botToken || !initData) return null;
 
@@ -82,6 +117,15 @@ export class TelegramService {
       const hash = params.get('hash');
       const userRaw = params.get('user');
       if (!hash || !userRaw) return null;
+
+      const authDateRaw = params.get('auth_date');
+      const authDate = authDateRaw ? Number(authDateRaw) : undefined;
+      if (authDate && Number.isFinite(authDate) && maxAgeSec > 0) {
+        const ageSec = Math.floor(Date.now() / 1000) - authDate;
+        if (ageSec > maxAgeSec || ageSec < -300) {
+          return null;
+        }
+      }
 
       const pairs: string[] = [];
       params.forEach((value, key) => {
@@ -103,46 +147,178 @@ export class TelegramService {
       if (!parsed?.id) return null;
       return {
         telegramId: String(parsed.id),
+        firstName: parsed.first_name ? String(parsed.first_name) : 'Mehmon',
+        lastName: parsed.last_name ? String(parsed.last_name) : undefined,
         username: parsed.username ? String(parsed.username) : undefined,
+        languageCode: parsed.language_code ? String(parsed.language_code) : undefined,
+        authDate,
       };
     } catch {
       return null;
     }
   }
 
+  static async resolveChatRole(
+    chatId: string | number | bigint,
+    telegramUsername?: string
+  ): Promise<{
+    role: BotRole;
+    isAdmin: boolean;
+    isSeller: boolean;
+    isCustomer: boolean;
+    users: Array<{
+      id: string;
+      firstName: string;
+      lastName: string;
+      role: string;
+      status: string;
+      sellerProfile: { id: string; storeName: string; approvalStatus: string } | null;
+    }>;
+    sellerProfile: { id: string; userId: string; storeName: string; approvalStatus: string } | null;
+  }> {
+    const chatBigInt = BigInt(chatId);
+
+    if (telegramUsername) {
+      await prisma.user
+        .updateMany({
+          where: {
+            telegramChatId: null,
+            telegramUsername: { equals: telegramUsername, mode: 'insensitive' },
+          },
+          data: { telegramChatId: chatBigInt },
+        })
+        .catch(() => {});
+    }
+
+    const [users, directSeller] = await Promise.all([
+      prisma.user
+        .findMany({
+          where: { telegramChatId: chatBigInt, status: 'ACTIVE' },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            role: true,
+            status: true,
+            sellerProfile: {
+              select: { id: true, storeName: true, approvalStatus: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+        .catch(() => []),
+      prisma.sellerProfile
+        .findFirst({
+          where: { telegramChatId: chatBigInt },
+          select: { id: true, userId: true, storeName: true, approvalStatus: true },
+        })
+        .catch(() => null),
+    ]);
+
+    const isAdmin = users.some((u) => u.role === 'ADMIN');
+    const sellerUser = users.find((u) => u.role === 'SELLER' && u.sellerProfile);
+    const sellerProfile = directSeller || (sellerUser?.sellerProfile ? { ...sellerUser.sellerProfile, userId: sellerUser.id } : null);
+    const isSeller = Boolean(sellerProfile) || users.some((u) => u.role === 'SELLER');
+    const isCustomer = users.some((u) => u.role === 'CUSTOMER');
+
+    let role: BotRole = 'GUEST';
+    if (isAdmin) role = 'ADMIN';
+    else if (isSeller) role = 'SELLER';
+    else if (users.length > 0) role = 'CUSTOMER';
+
+    return { role, isAdmin, isSeller, isCustomer, users, sellerProfile };
+  }
+
+  static async pushRoleMenuToChat(
+    chatId: string | number | bigint,
+    role: BotRole,
+    firstName?: string,
+    storeName?: string
+  ): Promise<void> {
+    const botToken = this.getBotToken();
+    if (!botToken) return;
+
+    const webAppUrl = getPublicAppUrl();
+    const safeName = this.escapeMarkdown(firstName || 'Mehmon');
+    const keyboard = buildRoleMainKeyboard(role, webAppUrl);
+
+    let text = '';
+    if (role === 'ADMIN') {
+      text =
+        `🛡️ *Admin kabineti Telegram botga ulandi!*\n\n` +
+        `Salom, *${safeName}*! Pastdagi menyu orqali sotuvchilarni tasdiqlash, buyurtmalar, shikoyatlar va platforma statistikasini boshqarishingiz mumkin.`;
+    } else if (role === 'SELLER') {
+      const storeLabel = storeName ? ` (*${this.escapeMarkdown(storeName)}*)` : '';
+      text =
+        `👨‍🍳 *Qandolatchi kabineti ulandi${storeLabel}!*\n\n` +
+        `Salom, *${safeName}*! Endi yangi buyurtmalar shu yerga keladi va pastdagi sotuvchi menyusi orqali do‘koningizni boshqarishingiz mumkin.`;
+    } else {
+      text =
+        `✅ *Akkauntingiz Telegram botga ulandi!*\n\n` +
+        `Salom, *${safeName}*! Endi buyurtma holatlari va Yandex dastafka havolalari shu botga keladi. Pastdagi menyudan foydalaning 👇`;
+    }
+
+    await this.sendDirectMessage(chatId, text, keyboard).catch(() => {});
+  }
+
   static async linkCustomerChatId(userId: string, chatId: number | string | bigint, username?: string) {
-    return prisma.user.update({
+    const bigChatId = BigInt(chatId);
+    const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: {
-        telegramChatId: BigInt(chatId),
+        telegramChatId: bigChatId,
         ...(username !== undefined ? { telegramUsername: username } : {}),
       },
       select: {
         id: true,
         firstName: true,
         lastName: true,
+        role: true,
         telegramChatId: true,
         telegramUsername: true,
+        sellerProfile: {
+          select: { id: true, storeName: true },
+        },
       },
     });
+
+    if (updatedUser.sellerProfile?.id) {
+      await prisma.sellerProfile
+        .update({
+          where: { id: updatedUser.sellerProfile.id },
+          data: {
+            telegramConnected: true,
+            telegramChatId: bigChatId,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return updatedUser;
   }
 
   static async handleCustomerTelegramStart(
     chatId: number | string,
     token: string,
     username?: string
-  ): Promise<{ success: boolean; message: string; userName?: string }> {
+  ): Promise<{ success: boolean; message: string; userName?: string; role?: BotRole; storeName?: string }> {
     const userId = this.verifyCustomerLinkToken(token);
     if (!userId) {
       return { success: false, message: 'Ushbu ulanish havolasi eskirgan yoki noto‘g‘ri.' };
     }
 
-    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { sellerProfile: { select: { id: true, storeName: true } } },
+    });
     if (!user) {
       return { success: false, message: 'Foydalanuvchi topilmadi.' };
     }
 
     await this.linkCustomerChatId(userId, chatId, username);
+
+    const resolvedRole: BotRole =
+      user.role === 'ADMIN' ? 'ADMIN' : user.role === 'SELLER' ? 'SELLER' : 'CUSTOMER';
 
     const activeOrders = await prisma.order.findMany({
       where: {
@@ -165,17 +341,25 @@ export class TelegramService {
         ? `\n\n📦 *Faol buyurtmalaringiz:*\n${orderLines.join('\n')}`
         : '';
 
+    const ordersPath = resolvedRole === 'SELLER' ? '/seller/orders' : resolvedRole === 'ADMIN' ? '/admin/orders' : '/account/orders';
+
     await this.sendDirectMessage(
       chatId,
-      `✅ *Telegram xabarnomalar yoqildi!*\n\nSalom, *${this.escapeMarkdown(user.firstName)}*! Endi buyurtmangiz qabul qilinishi, tayyorlanishi, tayyor bo‘lishi va Yandex yetkazib berish havolasi to‘g‘ridan-to‘g‘ri shu botga keladi.${summary}`,
+      `✅ *Telegram xabarnomalar yoqildi!*\n\nSalom, *${this.escapeMarkdown(user.firstName)}*! Akkauntingiz (${resolvedRole}) muvaffaqiyatli ulandi.${summary}`,
       {
         inline_keyboard: [
-          [{ text: '📦 Buyurtmalarim (Sayt)', web_app: { url: `${appUrl}/account/orders` } }],
+          [{ text: '📦 Buyurtmalarim (Sayt)', web_app: { url: `${appUrl}${ordersPath}` } }],
         ],
       }
     );
 
-    return { success: true, message: 'Customer linked', userName: `${user.firstName} ${user.lastName}` };
+    return {
+      success: true,
+      message: 'Customer linked',
+      userName: `${user.firstName} ${user.lastName}`,
+      role: resolvedRole,
+      storeName: user.sellerProfile?.storeName,
+    };
   }
 
   static async linkCustomerByPhone(
@@ -252,7 +436,11 @@ export class TelegramService {
   /**
    * Processes deep-link token from Telegram bot webhook or bot polling
    */
-  static async handleTelegramStartCommand(chatId: number | string, token: string): Promise<{ success: boolean; message: string; sellerName?: string }> {
+  static async handleTelegramStartCommand(
+    chatId: number | string,
+    token: string,
+    options?: { silent?: boolean }
+  ): Promise<{ success: boolean; message: string; sellerName?: string }> {
     const connection = await prisma.telegramConnection.findUnique({
       where: { token },
       include: { seller: true },
@@ -270,7 +458,7 @@ export class TelegramService {
       return { success: false, message: 'This connection token has expired. Please generate a new one from your dashboard.' };
     }
 
-    // Mark token as used and associate chat_id with seller
+    // Mark token as used and associate chat_id with seller AND their user account
     await prisma.$transaction([
       prisma.telegramConnection.update({
         where: { id: connection.id },
@@ -283,15 +471,21 @@ export class TelegramService {
           telegramChatId: BigInt(chatId),
         },
       }),
+      prisma.user.update({
+        where: { id: connection.seller.userId },
+        data: {
+          telegramChatId: BigInt(chatId),
+        },
+      }),
     ]);
 
-    // Send welcome confirmation to the seller
-    const welcomeText =
-      `🎉 *SweetMarket Connected Successfully!*\n\n` +
-      `Your store *${connection.seller.storeName}* is now linked.\n` +
-      `You will receive instant alerts right here whenever customers place orders for your sweets.`;
+    if (!options?.silent) {
+      const welcomeText =
+        `🎉 *Tabriklaymiz! Do‘koningiz muvaffaqiyatli ulandi!*\n\n` +
+        `*"${this.escapeMarkdown(connection.seller.storeName)}"* do‘koningizga kelgan har bir buyurtma haqida darhol shu botga xabar keladi.`;
 
-    await this.sendDirectMessage(chatId, welcomeText);
+      await this.sendDirectMessage(chatId, welcomeText);
+    }
 
     return {
       success: true,

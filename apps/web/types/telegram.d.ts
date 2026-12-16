@@ -77,6 +77,9 @@ export interface TelegramWebApp {
   disableClosingConfirmation(): void;
   disableVerticalSwipes?(): void;
   enableVerticalSwipes?(): void;
+  requestContact?: (callback?: (shared: boolean) => void) => void;
+  onEvent?: (eventType: string, callback: (eventData?: any) => void) => void;
+  offEvent?: (eventType: string, callback: (eventData?: any) => void) => void;
 }
 
 declare global {

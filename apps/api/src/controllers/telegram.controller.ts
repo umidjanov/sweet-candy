@@ -75,7 +75,14 @@ export class TelegramController {
         return sendError(res, 'Invalid Telegram WebApp initData', 400, 'INVALID_TELEGRAM_DATA');
       }
 
-      await TelegramService.linkCustomerChatId(req.user.userId, verified.telegramId, verified.username);
+      const linked = await TelegramService.linkCustomerChatId(req.user.userId, verified.telegramId, verified.username);
+      const role = linked.role === 'ADMIN' ? 'ADMIN' : linked.role === 'SELLER' ? 'SELLER' : 'CUSTOMER';
+      await TelegramService.pushRoleMenuToChat(
+        verified.telegramId,
+        role,
+        linked.firstName,
+        linked.sellerProfile?.storeName
+      );
       return sendSuccess(res, { connected: true, username: verified.username || null }, 'Telegram linked');
     } catch (err: any) {
       return sendError(res, err.message || 'Failed to link Telegram', 400, 'LINK_FAILED');
@@ -128,12 +135,14 @@ export class TelegramController {
       }
 
       if (!token) {
-        // Fallback: still process seller /start <token> deep links if bot token isn't configured
+        // Fallback: still process seller or customer /start <token> deep links if bot token isn't configured
         const text = update.message?.text?.trim() || '';
         const chatId = update.message?.chat?.id;
         if (chatId && text.startsWith('/start ')) {
           const connToken = text.replace('/start ', '').trim();
-          const result = await TelegramService.handleTelegramStartCommand(chatId, connToken);
+          const result = connToken.startsWith('c_')
+            ? await TelegramService.handleCustomerTelegramStart(chatId, connToken, update.message?.from?.username)
+            : await TelegramService.handleTelegramStartCommand(chatId, connToken, { silent: true });
           return res.status(200).json({ ok: true, result });
         }
         return res.status(200).json({ ok: false, error: 'TELEGRAM_BOT_TOKEN not configured' });

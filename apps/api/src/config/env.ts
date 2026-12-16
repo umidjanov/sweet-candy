@@ -54,6 +54,8 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_BOT_USERNAME: z.string().optional().default('sweet_candy_uz_bot'),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
   UPLOAD_DIR: z.string().default('./uploads'),
 });
 
@@ -92,6 +94,8 @@ export const env = parsed.success
       TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
       TELEGRAM_BOT_USERNAME: process.env.TELEGRAM_BOT_USERNAME || 'sweet_candy_uz_bot',
       TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET,
+      GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
+      GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || '',
       UPLOAD_DIR: process.env.UPLOAD_DIR || './uploads',
     };
 
@@ -132,4 +136,14 @@ export function getPublicApiOrigin(): string {
     return configured.replace(/\/+$/, '');
   }
   return vercelOrigin || 'https://sweet-candy-ten.vercel.app';
+}
+
+export function getGoogleOAuthConfig(): { clientId: string; clientSecret: string; enabled: boolean } {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || env.GOOGLE_CLIENT_SECRET || '').trim();
+  return {
+    clientId,
+    clientSecret,
+    enabled: Boolean(clientId && clientSecret),
+  };
 }

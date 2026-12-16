@@ -135,6 +135,8 @@ export const ru = {
     passwordsDoNotMatch: 'Пароли не совпадают',
     alreadyHaveAccount: 'Уже есть аккаунт?',
     logInHere: 'Войти здесь',
+    forgotPasswordLink: 'Забыли пароль?',
+    passwordResetSuccess: 'Пароль успешно обновлён. Теперь вы можете войти с новым паролем.',
   },
   productDetail: {
     notFoundTitle: 'Десерт не найден',

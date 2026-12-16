@@ -3,13 +3,14 @@
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Cake, ArrowRight, AlertCircle, Clock } from 'lucide-react';
+import { ArrowRight, AlertCircle, Clock, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmailField, saveRecentEmail } from '@/components/ui/email-field';
 import { useAuth } from '@/lib/auth-context';
 import { useTranslation } from '@/lib/i18n';
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher';
+import { SocialAuthSection } from '@/components/auth/SocialAuthSection';
 
 function getSafeRedirect(raw: string | null | undefined): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
@@ -23,12 +24,14 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const redirect = getSafeRedirect(searchParams?.get('redirect'));
   const isExpired = searchParams?.get('expired') === '1';
+  const isPasswordReset = searchParams?.get('reset') === '1';
+  const oauthError = searchParams?.get('error') || '';
 
   const { login } = useAuth();
   const { t, lang } = useTranslation();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(oauthError);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -81,6 +84,13 @@ function LoginForm() {
         </div>
       )}
 
+      {isPasswordReset && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+          <p className="font-semibold">{t.auth.passwordResetSuccess}</p>
+        </div>
+      )}
+
       {error && (
         <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -110,22 +120,34 @@ function LoginForm() {
           required
         />
 
-        <Input
-          id="password"
-          name="password"
-          autoComplete="current-password"
-          label={t.auth.password}
-          type="password"
-          placeholder="••••••••"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
+        <div className="space-y-1">
+          <Input
+            id="password"
+            name="password"
+            autoComplete="current-password"
+            label={t.auth.password}
+            type="password"
+            placeholder="••••••••"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+          <div className="flex justify-end">
+            <Link
+              href="/forgot-password"
+              className="inline-flex items-center min-h-[36px] px-1 text-xs font-semibold text-[#C83F72] hover:text-[#E85D8E] hover:underline transition-colors motion-reduce:transition-none"
+            >
+              {t.auth.forgotPasswordLink}
+            </Link>
+          </div>
+        </div>
 
         <Button type="submit" variant="primary" size="lg" isLoading={loading} className="w-full rounded-2xl mt-2">
           {t.auth.loginBtn} <ArrowRight className="w-4 h-4 ml-1" />
         </Button>
       </form>
+
+      <SocialAuthSection mode="login" redirect={redirect} />
 
       <div className="pt-4 border-t border-[#EEE6E9] text-center space-y-3 text-xs text-[#817781]">
         <p>

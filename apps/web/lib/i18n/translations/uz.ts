@@ -135,6 +135,8 @@ export const uz = {
     passwordsDoNotMatch: 'Parollar mos kelmadi',
     alreadyHaveAccount: 'Allaqachon hisobingiz bormi?',
     logInHere: 'Tizimga kiring',
+    forgotPasswordLink: 'Parolni unutdingizmi?',
+    passwordResetSuccess: 'Parolingiz muvaffaqiyatli yangilandi. Endi yangi parol bilan kirishingiz mumkin.',
   },
   productDetail: {
     notFoundTitle: 'Shirinlik topilmadi',
