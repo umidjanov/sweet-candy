@@ -6,6 +6,7 @@ import { TelegramService } from '../src/integrations/telegram/telegram.service';
 import { TelegramBotRunner } from '../src/integrations/telegram/telegram-bot.runner';
 import { TelegramController } from '../src/controllers/telegram.controller';
 import { OrderService } from '../src/services/order.service';
+import { AdminService } from '../src/services/admin.service';
 import { prisma } from '../src/config/database';
 import '../src/utils/response';
 
@@ -603,6 +604,370 @@ describe('SweetMarket Product, Order & Telegram Tests', () => {
     uploadSpy.mockRestore();
     userFindSpy.mockRestore();
     orderFindSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should include Telegram bot subscribers and Telegram-linked users in AdminService.getUsers without duplicates', async () => {
+    const now = new Date('2026-12-17T10:00:00Z');
+    const userFindSpy = vi.spyOn(prisma.user, 'findMany').mockImplementation(async (args: any) => {
+      if (args?.select?.telegramChatId && !args?.select?.firstName) {
+        return [{ telegramChatId: BigInt(111222) }] as any;
+      }
+      return [
+        {
+          id: 'u-tg-1',
+          firstName: 'Aziza',
+          lastName: 'Karimova',
+          phone: 'tg_111222',
+          email: null,
+          role: 'CUSTOMER',
+          status: 'ACTIVE',
+          mustChangePassword: false,
+          telegramChatId: BigInt(111222),
+          telegramUsername: 'aziza_tg',
+          createdAt: now,
+          sellerProfile: null,
+        },
+        {
+          id: 'u-web-1',
+          firstName: 'Bobur',
+          lastName: 'Valiev',
+          phone: '+998901234567',
+          email: 'bobur@example.com',
+          role: 'CUSTOMER',
+          status: 'ACTIVE',
+          mustChangePassword: false,
+          telegramChatId: null,
+          telegramUsername: null,
+          createdAt: new Date('2026-12-17T09:00:00Z'),
+          sellerProfile: null,
+        },
+      ] as any;
+    });
+    const sellerFindSpy = vi.spyOn(prisma.sellerProfile, 'findMany').mockResolvedValueOnce([]);
+    const settingsSpy = vi.spyOn(prisma.platformSetting, 'findMany').mockResolvedValueOnce([
+      {
+        key: 'tg_bot_user:111222',
+        value: {
+          chatId: '111222',
+          firstName: 'Aziza',
+          lastName: 'Karimova',
+          username: 'aziza_tg',
+          startedAt: '2026-12-17T08:00:00Z',
+        },
+        updatedAt: now,
+      },
+      {
+        key: 'tg_bot_user:999888',
+        value: {
+          chatId: '999888',
+          firstName: 'Jasur',
+          lastName: 'BotUser',
+          username: 'jasur_bot',
+          startedAt: '2026-12-17T11:00:00Z',
+        },
+        updatedAt: new Date('2026-12-17T11:00:00Z'),
+      },
+    ] as any);
+
+    const tgOnly = await AdminService.getUsers({ source: 'TELEGRAM' });
+    expect(tgOnly.users).toHaveLength(2);
+    expect(tgOnly.users[0]).toMatchObject({
+      id: 'tg-bot-999888',
+      firstName: 'Jasur',
+      telegramUsername: 'jasur_bot',
+      isBotOnly: true,
+      registrationSource: 'TELEGRAM_BOT',
+    });
+    expect(tgOnly.users[1]).toMatchObject({
+      id: 'u-tg-1',
+      telegramChatId: '111222',
+      telegramUsername: 'aziza_tg',
+      telegramConnected: true,
+      isBotOnly: false,
+    });
+
+    userFindSpy.mockRestore();
+    sellerFindSpy.mockRestore();
+    settingsSpy.mockRestore();
+  });
+
+  it('should register a new CUSTOMER user when sharing phone contact in Telegram bot', async () => {
+    const findManySpy = vi.spyOn(prisma.user, 'findMany').mockResolvedValueOnce([]);
+    const findFirstSpy = vi.spyOn(prisma.user, 'findFirst').mockResolvedValueOnce(null);
+    const createSpy = vi.spyOn(prisma.user, 'create').mockResolvedValueOnce({ id: 'u-new-tg' } as any);
+
+    const res = await TelegramService.linkOrRegisterCustomerByPhone(
+      555444,
+      '+998 90 555 44 33',
+      'dilnoza_uz',
+      { firstName: 'Dilnoza', lastName: 'Saidova' }
+    );
+
+    expect(res).toEqual({ matchedCount: 1, created: true });
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          firstName: 'Dilnoza',
+          lastName: 'Saidova',
+          phone: '+998905554433',
+          role: 'CUSTOMER',
+          telegramChatId: BigInt(555444),
+          telegramUsername: 'dilnoza_uz',
+        }),
+      })
+    );
+
+    findManySpy.mockRestore();
+    findFirstSpy.mockRestore();
+    createSpy.mockRestore();
+  });
+
+  it('should send Telegram notifications to both seller (new order details) and customer (order sent) on createOrder', async () => {
+    const sellerSpy = vi.spyOn(prisma.sellerProfile, 'findUnique').mockResolvedValueOnce({
+      id: 'sel-1',
+      userId: 'u-sel-1',
+      storeName: 'SweetHome Bakery',
+      approvalStatus: 'APPROVED',
+      user: { id: 'u-sel-1', status: 'ACTIVE' },
+    } as any);
+
+    const prodSpy = vi.spyOn(prisma.product, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'prod-1',
+        name: 'Medovik Tort',
+        price: 180000,
+        availabilityStatus: 'AVAILABLE',
+        minimumQuantity: 1,
+        images: [{ url: '/uploads/medovik.jpg' }],
+      } as any,
+    ]);
+
+    const createdOrderMock = {
+      id: 'ord-created-1',
+      orderNumber: 'SM-2612-8801',
+      customerId: 'cust-1',
+      sellerId: 'sel-1',
+      status: 'PENDING',
+      subtotal: 180000,
+      deliveryFee: 25000,
+      total: 205000,
+      currency: 'UZS',
+      requestedDate: new Date('2026-12-20'),
+      requestedTime: '15:00 - 17:00',
+      deliveryType: 'DELIVERY',
+      deliveryAddress: 'Chilonzor 9, uy 14',
+      customerName: 'Sarvar',
+      customerPhone: '+998901234567',
+      customerMessage: 'Tug‘ilgan kun muborak!',
+      items: [
+        {
+          productNameSnapshot: 'Medovik Tort',
+          unitPriceSnapshot: 180000,
+          quantity: 1,
+          lineTotal: 180000,
+        },
+      ],
+      seller: {
+        id: 'sel-1',
+        storeName: 'SweetHome Bakery',
+        telegramConnected: true,
+        telegramChatId: BigInt(100200300),
+        user: { telegramChatId: BigInt(100200300) },
+      },
+      customer: {
+        id: 'cust-1',
+        firstName: 'Sarvar',
+        telegramChatId: BigInt(400500600),
+      },
+    };
+
+    const txSpy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(async (cb: any) =>
+      cb({
+        order: { create: vi.fn().mockResolvedValue(createdOrderMock) },
+        notification: { create: vi.fn().mockResolvedValue({ id: 'n-1' }) },
+      })
+    );
+
+    const orderFindSpy = vi.spyOn(prisma.order, 'findUnique').mockImplementation(async () => createdOrderMock as any);
+    const tgNotifFindSpy = vi.spyOn(prisma.telegramNotification, 'findFirst').mockResolvedValueOnce(null);
+    const tgNotifCreateSpy = vi.spyOn(prisma.telegramNotification, 'create').mockResolvedValueOnce({ id: 'tgn-1' } as any);
+    const tgNotifUpdateSpy = vi.spyOn(prisma.telegramNotification, 'update').mockResolvedValueOnce({ id: 'tgn-1' } as any);
+
+    const origToken = process.env.TELEGRAM_BOT_TOKEN;
+    process.env.TELEGRAM_BOT_TOKEN = '123456:TEST_TOKEN';
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+
+    const result = await OrderService.createOrder({
+      customerId: 'cust-1',
+      sellerId: 'sel-1',
+      items: [{ productId: 'prod-1', quantity: 1 }],
+      requestedDate: '2026-12-20',
+      requestedTime: '15:00 - 17:00',
+      deliveryType: 'DELIVERY',
+      deliveryAddress: 'Chilonzor 9, uy 14',
+      customerName: 'Sarvar',
+      customerPhone: '+998901234567',
+      customerMessage: 'Tug‘ilgan kun muborak!',
+    });
+
+    expect(result.orderNumber).toBe('SM-2612-8801');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    const payloads = fetchSpy.mock.calls.map(([, init]) => JSON.parse((init as any).body));
+    const sellerMsg = payloads.find((p) => p.chat_id === '100200300');
+    const customerMsg = payloads.find((p) => p.chat_id === '400500600');
+
+    expect(sellerMsg).toBeDefined();
+    expect(sellerMsg.text).toContain('Yangi zakaz');
+    expect(sellerMsg.text).toContain('SM-2612-8801');
+    expect(sellerMsg.text).toContain('+998901234567');
+    expect(sellerMsg.text).toContain('15:00 - 17:00');
+    expect(sellerMsg.text).toContain('Chilonzor 9, uy 14');
+    expect(sellerMsg.reply_markup.inline_keyboard[0][0].callback_data).toBe('order_accept:ord-created-1');
+
+    expect(customerMsg).toBeDefined();
+    expect(customerMsg.text).toContain('Buyurtmangiz jo‘natildi');
+    expect(customerMsg.text).toContain('SM-2612-8801');
+
+    process.env.TELEGRAM_BOT_TOKEN = origToken;
+    sellerSpy.mockRestore();
+    prodSpy.mockRestore();
+    txSpy.mockRestore();
+    orderFindSpy.mockRestore();
+    tgNotifFindSpy.mockRestore();
+    tgNotifCreateSpy.mockRestore();
+    tgNotifUpdateSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should sync bot keyboard gracefully when seller taps Accept on an order already accepted on the web', async () => {
+    const orderSpy = vi.spyOn(prisma.order, 'findUnique').mockResolvedValueOnce({
+      id: 'ord-web-acc-1',
+      orderNumber: 'SM-2612-9901',
+      status: 'ACCEPTED',
+      sellerId: 'sel-1',
+      seller: {
+        id: 'sel-1',
+        userId: 'u-sel-1',
+        telegramChatId: BigInt(100200300),
+        user: { telegramChatId: BigInt(100200300) },
+      },
+    } as any);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 5001,
+      callback_query: {
+        id: 'cb-sync-1',
+        from: { id: 100200300, first_name: 'Baker' },
+        message: { message_id: 77, chat: { id: 100200300 } },
+        data: 'order_accept:ord-web-acc-1',
+      },
+    });
+
+    const editCall = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('/editMessageReplyMarkup'));
+    expect(editCall).toBeDefined();
+    const editBody = JSON.parse((editCall![1] as any).body);
+    const buttons = editBody.reply_markup.inline_keyboard.flat();
+    expect(buttons.some((b: any) => b.callback_data === 'order_status:ord-web-acc-1:PREPARING')).toBe(true);
+
+    orderSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should show only active orders with full timestamp (seconds) on Buyurtmalarim, open Oldingi buyurtmalar button, and show history on click', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: true }),
+    } as any);
+    const userFindSpy = vi.spyOn(prisma.user, 'findMany').mockResolvedValue([{ id: 'u-cust-hist', firstName: 'Aziz' } as any]);
+    const sellerFindSpy = vi.spyOn(prisma.sellerProfile, 'findFirst').mockResolvedValue(null);
+
+    const activeOrder = {
+      id: 'ord-act-1',
+      orderNumber: 'SM-2612-1001',
+      status: 'PENDING',
+      customerName: 'Aziz',
+      customerPhone: '+998901110001',
+      createdAt: new Date('2026-12-17T10:05:09Z'), // 15:05:09 Asia/Tashkent
+      requestedDate: new Date('2026-12-18'),
+      requestedTime: '12:00 - 14:00',
+      deliveryType: 'DELIVERY',
+      deliveryAddress: 'Chilonzor 1',
+      total: 150000,
+      currency: 'UZS',
+      seller: { storeName: 'SweetHome', publicPhone: '+998907770001', logoUrl: null },
+      items: [{ productNameSnapshot: 'Tiramisu', unitPriceSnapshot: 150000, quantity: 1, lineTotal: 150000 }],
+    };
+
+    const pastOrder = {
+      id: 'ord-old-1',
+      orderNumber: 'SM-2611-0500',
+      status: 'COMPLETED',
+      customerName: 'Aziz',
+      customerPhone: '+998901110001',
+      createdAt: new Date('2026-11-10T04:12:45Z'), // 09:12:45 Asia/Tashkent
+      requestedDate: new Date('2026-11-11'),
+      requestedTime: '10:00 - 12:00',
+      deliveryType: 'PICKUP',
+      deliveryAddress: null,
+      total: 120000,
+      currency: 'UZS',
+      seller: { storeName: 'SweetHome', publicPhone: '+998907770001', logoUrl: null },
+      items: [{ productNameSnapshot: 'Napoleon', unitPriceSnapshot: 120000, quantity: 1, lineTotal: 120000 }],
+    };
+
+    const orderFindSpy = vi.spyOn(prisma.order, 'findMany').mockImplementation(async (args: any) => {
+      const statuses: string[] = args?.where?.status?.in || [];
+      if (statuses.includes('COMPLETED')) return [pastOrder] as any;
+      return [activeOrder] as any;
+    });
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 6001,
+      message: {
+        message_id: 1,
+        chat: { id: 321321, type: 'private' },
+        from: { id: 321321, is_bot: false, first_name: 'Aziz' },
+        date: 1,
+        text: '📦 Buyurtmalarim',
+      },
+    });
+
+    const activeCalls = fetchSpy.mock.calls.map(([, init]) => JSON.parse((init as any).body));
+    expect(activeCalls.some((c) => String(c.text).includes('Faol buyurtmalaringiz (1 ta)'))).toBe(true);
+    expect(activeCalls.some((c) => String(c.text).includes('17.12.2026, 15:05:09'))).toBe(true);
+    expect(activeCalls.some((c) => String(c.text).includes('SM-2611-0500'))).toBe(false);
+    const kbCall = activeCalls.find((c) => c.reply_markup?.keyboard);
+    expect(kbCall.reply_markup.keyboard.flat().some((b: any) => b.text === '📜 Oldingi buyurtmalar')).toBe(true);
+
+    fetchSpy.mockClear();
+
+    await TelegramBotRunner.handleUpdate('123456:TEST_TOKEN', {
+      update_id: 6002,
+      message: {
+        message_id: 2,
+        chat: { id: 321321, type: 'private' },
+        from: { id: 321321, is_bot: false, first_name: 'Aziz' },
+        date: 2,
+        text: '📜 Oldingi buyurtmalar',
+      },
+    });
+
+    const histCalls = fetchSpy.mock.calls.map(([, init]) => JSON.parse((init as any).body));
+    expect(histCalls.some((c) => String(c.text).includes('Oldingi buyurtmalaringiz (1 ta)'))).toBe(true);
+    expect(histCalls.some((c) => String(c.text).includes('10.11.2026, 09:12:45'))).toBe(true);
+    expect(histCalls.some((c) => String(c.text).includes('SM-2611-0500'))).toBe(true);
+
+    orderFindSpy.mockRestore();
+    userFindSpy.mockRestore();
+    sellerFindSpy.mockRestore();
     fetchSpy.mockRestore();
   });
 });

@@ -13,6 +13,7 @@ import {
   Lock,
   Sparkles,
   Info,
+  Send,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +37,7 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
 
   // Track newly set temporary passwords in this admin session so admin can copy/share immediately
   const [issuedPasswords, setIssuedPasswords] = useState<Record<string, string>>({});
@@ -56,6 +58,7 @@ export default function AdminUsersPage() {
       if (search) params.set('search', search);
       if (roleFilter) params.set('role', roleFilter);
       if (statusFilter) params.set('status', statusFilter);
+      if (sourceFilter) params.set('source', sourceFilter);
 
       const res = await apiClient<any>(`/admin/users?${params.toString()}`);
       setUsers(Array.isArray(res) ? res : res.users || []);
@@ -68,7 +71,7 @@ export default function AdminUsersPage() {
 
   useEffect(() => {
     fetchUsers();
-  }, [roleFilter, statusFilter]);
+  }, [roleFilter, statusFilter, sourceFilter]);
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -160,6 +163,14 @@ export default function AdminUsersPage() {
       copyAllBtn: 'Login va parolni nusxalash',
       copiedText: 'Nusxalandi!',
       closeBtn: 'Yopish',
+      allSources: 'Barcha manbalar',
+      telegramSource: 'Telegram bot',
+      webSource: 'Sayt / Telefon',
+      googleSource: 'Google',
+      botOnlyBadge: 'Telegram bot (/start)',
+      telegramLinkedBadge: 'Telegram ulangan',
+      botOnlyPass: 'Bot foydalanuvchisi',
+      botOnlyAction: 'Parol o‘rnatilmagan',
     },
     ru: {
       totalBadge: (n: number) => `Всего: ${n}`,
@@ -182,6 +193,14 @@ export default function AdminUsersPage() {
       copyAllBtn: 'Скопировать логин и пароль',
       copiedText: 'Скопировано!',
       closeBtn: 'Закрыть',
+      allSources: 'Все источники',
+      telegramSource: 'Telegram-бот',
+      webSource: 'Сайт / Телефон',
+      googleSource: 'Google',
+      botOnlyBadge: 'Telegram-бот (/start)',
+      telegramLinkedBadge: 'Telegram подключён',
+      botOnlyPass: 'Пользователь бота',
+      botOnlyAction: 'Без пароля на сайте',
     },
     en: {
       totalBadge: (n: number) => `Total: ${n}`,
@@ -204,6 +223,14 @@ export default function AdminUsersPage() {
       copyAllBtn: 'Copy login & password',
       copiedText: 'Copied!',
       closeBtn: 'Close',
+      allSources: 'All sources',
+      telegramSource: 'Telegram bot',
+      webSource: 'Web / Phone',
+      googleSource: 'Google',
+      botOnlyBadge: 'Telegram bot (/start)',
+      telegramLinkedBadge: 'Telegram linked',
+      botOnlyPass: 'Bot user',
+      botOnlyAction: 'No site password',
     },
   }[lang];
 
@@ -251,6 +278,16 @@ export default function AdminUsersPage() {
             <option value="ACTIVE">Active</option>
             <option value="SUSPENDED">Suspended</option>
           </select>
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className="px-3 py-2 bg-white border border-[#EEE6E9] rounded-xl text-xs text-[#29252A] focus:outline-none focus:border-[#E85D8E]"
+          >
+            <option value="">{copy.allSources}</option>
+            <option value="TELEGRAM">{copy.telegramSource}</option>
+            <option value="WEB">{copy.webSource}</option>
+            <option value="GOOGLE">{copy.googleSource}</option>
+          </select>
         </div>
       </div>
 
@@ -287,24 +324,44 @@ export default function AdminUsersPage() {
               <tbody className="divide-y divide-[#EEE6E9]">
                 {users.map((u) => {
                   const issuedPass = issuedPasswords[u.id];
-                  const canResetPassword = u.role !== 'ADMIN' || u.id === currentUser?.id;
+                  const isBotOnly = Boolean(u.isBotOnly);
+                  const canResetPassword = !isBotOnly && (u.role !== 'ADMIN' || u.id === currentUser?.id);
+                  const isSyntheticTgPhone = typeof u.phone === 'string' && u.phone.startsWith('tg_');
+                  const isSyntheticGooglePhone = typeof u.phone === 'string' && u.phone.startsWith('google_');
+                  const displayPhone = isSyntheticTgPhone
+                    ? `TG ID: ${u.phone.replace('tg_', '')}`
+                    : isSyntheticGooglePhone
+                      ? 'Google ID'
+                      : u.phone;
                   const credsText = `Login: ${u.email || u.phone}\nTelefon: ${u.phone}${u.email ? `\nEmail: ${u.email}` : ''}\nParol: ${issuedPass || ''}`;
 
                   return (
                     <tr key={u.id} className="hover:bg-[#FAF8F6]/50 transition-colors">
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-4 space-y-1">
                         <span className="font-bold text-sm block">
                           {u.firstName} {u.lastName}
                         </span>
-                        {u.sellerProfile && (
-                          <span className="text-[11px] text-[#D99A52] font-semibold">
-                            Store: {u.sellerProfile.storeName}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(u.telegramConnected || isBotOnly) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                              <Send className="w-2.5 h-2.5" />
+                              {isBotOnly
+                                ? copy.botOnlyBadge
+                                : u.telegramUsername
+                                  ? `@${u.telegramUsername}`
+                                  : copy.telegramLinkedBadge}
+                            </span>
+                          )}
+                          {u.sellerProfile && (
+                            <span className="text-[11px] text-[#D99A52] font-semibold">
+                              Store: {u.sellerProfile.storeName}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-5 py-4 font-mono space-y-1">
                         <div className="flex items-center gap-1.5">
-                          <span>{u.phone}</span>
+                          <span>{displayPhone}</span>
                           <button
                             type="button"
                             onClick={() => handleCopy(`phone-${u.id}`, u.phone)}
@@ -318,6 +375,11 @@ export default function AdminUsersPage() {
                             )}
                           </button>
                         </div>
+                        {u.telegramUsername && (
+                          <div className="text-sky-700 text-[11px] font-semibold">
+                            @{u.telegramUsername}
+                          </div>
+                        )}
                         {u.email && (
                           <div className="flex items-center gap-1.5 text-[#817781] text-[11px]">
                             <span>{u.email}</span>
@@ -337,7 +399,12 @@ export default function AdminUsersPage() {
                         )}
                       </td>
                       <td className="px-5 py-4">
-                        {issuedPass ? (
+                        {isBotOnly ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 font-medium">
+                            <Send className="w-3 h-3" />
+                            {copy.botOnlyPass}
+                          </span>
+                        ) : issuedPass ? (
                           <div className="space-y-1">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold text-xs">
                               {issuedPass}
@@ -393,6 +460,11 @@ export default function AdminUsersPage() {
                       <td className="px-5 py-4 text-[#817781]">{formatDate(u.createdAt)}</td>
                       <td className="px-5 py-4 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
+                          {isBotOnly && (
+                            <span className="text-[11px] text-[#817781] italic">
+                              {copy.botOnlyAction}
+                            </span>
+                          )}
                           {canResetPassword && (
                             <Button
                               variant="outline"
@@ -403,7 +475,7 @@ export default function AdminUsersPage() {
                               <KeyRound className="w-3.5 h-3.5 mr-1" /> {copy.newPassBtn}
                             </Button>
                           )}
-                          {u.role !== 'ADMIN' && (
+                          {!isBotOnly && u.role !== 'ADMIN' && (
                             <Button
                               variant="outline"
                               size="sm"

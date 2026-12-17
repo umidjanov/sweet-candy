@@ -369,6 +369,15 @@ export class TelegramBotRunner {
       const firstName = msg.from?.first_name || 'Mehmon';
       const username = msg.from?.username;
 
+      if (!msg.from?.is_bot && chatId > 0) {
+        await TelegramService.recordBotSubscriber({
+          chatId,
+          firstName: msg.from?.first_name || msg.chat.first_name,
+          lastName: msg.from?.last_name || msg.chat.last_name,
+          username,
+        });
+      }
+
       // 1. Deep linking start command: /start <token>
       if (normalizedCmd === '/start' && text.includes(' ')) {
         const connToken = text.split(/\s+/).slice(1).join(' ').trim();
@@ -428,13 +437,24 @@ export class TelegramBotRunner {
           );
           return;
         }
-        const linkRes = await TelegramService.linkCustomerByPhone(
+        const linkRes = await TelegramService.linkOrRegisterCustomerByPhone(
           chatId,
           msg.contact.phone_number,
-          username
+          username,
+          {
+            firstName: msg.contact.first_name || msg.from?.first_name,
+            lastName: msg.contact.last_name || msg.from?.last_name,
+          }
         );
         const ctx = await TelegramService.resolveChatRole(chatId, username);
-        if (linkRes.matchedCount > 0) {
+        if (linkRes.created) {
+          await this.sendMessageWithMarkup(
+            token,
+            chatId,
+            `✅ *Ro‘yxatdan o‘tdingiz va telefon raqamingiz ulandi!*\nEndi buyurtmalar berishingiz va buyurtma holatlarini shu botda kuzatishingiz mumkin.`,
+            this.getMainKeyboard(ctx.role, webAppUrl)
+          );
+        } else if (linkRes.matchedCount > 0) {
           await this.sendMessageWithMarkup(
             token,
             chatId,
@@ -446,7 +466,7 @@ export class TelegramBotRunner {
           await this.sendMessageWithMarkup(
             token,
             chatId,
-            `Bu raqam bilan ro‘yxatdan o‘tgan akkaunt topilmadi. Pastdagi *"🔐 Kirish / Ro‘yxat"* tugmasini bosib Telegram yoki Google orqali 1 soniyada ro‘yxatdan o‘tishingiz mumkin 👇`,
+            `Telefon raqam formati noto‘g‘ri ko‘rindi. Pastdagi *"🔐 Kirish / Ro‘yxat"* tugmasini bosib Telegram yoki Google orqali ro‘yxatdan o‘tishingiz mumkin 👇`,
             this.getMainKeyboard(ctx.role, webAppUrl)
           );
         }
@@ -559,14 +579,19 @@ export class TelegramBotRunner {
         return;
       }
 
-      // 5. My orders / Seller incoming orders
+      // 5. My orders / Past orders / Seller incoming orders
+      if (text === '📜 Oldingi buyurtmalar' || lower.includes('oldingi buyurtma')) {
+        await this.sendMyOrders(token, chatId, username, ctx, 'history');
+        return;
+      }
+
       if (
         normalizedCmd === '/orders' ||
         text === '📦 Buyurtmalarim' ||
         text === '📥 Kelgan buyurtmalar' ||
         lower.includes('buyurtma')
       ) {
-        await this.sendMyOrders(token, chatId, username, ctx);
+        await this.sendMyOrders(token, chatId, username, ctx, 'active');
         return;
       }
 
@@ -622,6 +647,14 @@ export class TelegramBotRunner {
       const data = cb.data;
 
       if (!chatId || !data) return;
+
+      if (chatId > 0) {
+        await TelegramService.recordBotSubscriber({
+          chatId,
+          firstName: cb.from?.first_name,
+          username: cb.from?.username,
+        });
+      }
 
       // Handle Seller order action callbacks directly inside Telegram
       if (
@@ -719,6 +752,91 @@ export class TelegramBotRunner {
     }
   }
 
+  private static buildSellerOrderInlineKeyboard(orderId: string, status: OrderStatus, webAppUrl: string) {
+    if (status === 'COMPLETED' || status === 'REJECTED' || status === 'CANCELLED') {
+      return {
+        inline_keyboard: [
+          [
+            {
+              text: '📋 Saytda buyurtmani ko‘rish',
+              web_app: { url: `${webAppUrl}/seller/orders/${orderId}` },
+            },
+          ],
+        ],
+      };
+    }
+
+    if (status === 'READY') {
+      return {
+        inline_keyboard: [
+          [
+            {
+              text: '🚚 Dastafka qilindi (Yandex link yuborish)',
+              web_app: { url: `${webAppUrl}/seller/orders/${orderId}?dispatch=1` },
+            },
+          ],
+          [{ text: '🎉 Topshirildi (Yakunlash)', callback_data: `order_status:${orderId}:COMPLETED` }],
+          [
+            {
+              text: '📋 Saytda boshqarish',
+              web_app: { url: `${webAppUrl}/seller/orders/${orderId}` },
+            },
+          ],
+        ],
+      };
+    }
+
+    if (status === 'OUT_FOR_DELIVERY') {
+      return {
+        inline_keyboard: [
+          [{ text: '🎉 Topshirildi (Yakunlash)', callback_data: `order_status:${orderId}:COMPLETED` }],
+          [
+            {
+              text: '📋 Saytda boshqarish',
+              web_app: { url: `${webAppUrl}/seller/orders/${orderId}` },
+            },
+          ],
+        ],
+      };
+    }
+
+    if (status === 'PENDING') {
+      return {
+        inline_keyboard: [
+          [
+            { text: '✅ Qabul qilish', callback_data: `order_accept:${orderId}` },
+            { text: '❌ Rad etish', callback_data: `order_reject:${orderId}` },
+          ],
+          [
+            {
+              text: '📋 Saytda boshqarish',
+              web_app: { url: `${webAppUrl}/seller/orders/${orderId}` },
+            },
+          ],
+        ],
+      };
+    }
+
+    return {
+      inline_keyboard: [
+        [
+          ...(status === 'ACCEPTED'
+            ? [{ text: '👨‍🍳 Tayyorlanmoqda', callback_data: `order_status:${orderId}:PREPARING` }]
+            : []),
+          ...(status === 'ACCEPTED' || status === 'PREPARING'
+            ? [{ text: '📦 Tayyor', callback_data: `order_status:${orderId}:READY` }]
+            : []),
+        ],
+        [
+          {
+            text: '📋 Saytda boshqarish',
+            web_app: { url: `${webAppUrl}/seller/orders/${orderId}` },
+          },
+        ],
+      ],
+    };
+  }
+
   /**
    * Handles inline seller actions ("✅ Qabul qilish", "❌ Rad etish", and lifecycle transitions)
    */
@@ -736,7 +854,7 @@ export class TelegramBotRunner {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ callback_query_id: cb.id, text, show_alert: showAlert }),
-      });
+      }).catch(() => {});
     };
 
     try {
@@ -761,7 +879,15 @@ export class TelegramBotRunner {
 
       const order = await prisma.order.findUnique({
         where: { id: orderId },
-        include: { seller: true },
+        include: {
+          seller: {
+            include: {
+              user: {
+                select: { telegramChatId: true },
+              },
+            },
+          },
+        },
       });
 
       if (!order) {
@@ -769,8 +895,33 @@ export class TelegramBotRunner {
         return;
       }
 
-      if (!order.seller.telegramChatId || order.seller.telegramChatId.toString() !== String(chatId)) {
+      const sellerChatId = order.seller.telegramChatId || order.seller.user?.telegramChatId;
+      if (!sellerChatId || sellerChatId.toString() !== String(chatId)) {
         await answerCb('Bu buyurtmani faqat bog‘langan do‘kon egasi boshqara oladi.', true);
+        return;
+      }
+
+      const webAppUrl = this.getWebAppBaseUrl();
+
+      // If order status was already updated (e.g. from the web dashboard), sync the bot keyboard cleanly
+      if (
+        order.status &&
+        (order.status === targetStatus ||
+          (order.status !== 'PENDING' && (targetStatus === 'ACCEPTED' || targetStatus === 'REJECTED')))
+      ) {
+        const syncedKeyboard = this.buildSellerOrderInlineKeyboard(order.id, order.status, webAppUrl);
+        if (messageId) {
+          await fetch(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              message_id: messageId,
+              reply_markup: syncedKeyboard,
+            }),
+          }).catch(() => {});
+        }
+        await answerCb(`Buyurtma #${order.orderNumber} allaqachon "${TelegramService.formatStatusUz(order.status)}" holatida.`);
         return;
       }
 
@@ -783,7 +934,6 @@ export class TelegramBotRunner {
         targetStatus === 'REJECTED' ? { rejectionReason: note } : { sellerNotes: note }
       );
 
-      const webAppUrl = this.getWebAppBaseUrl();
       const statusMessages: Record<string, string> = {
         ACCEPTED: `✅ Buyurtma #${order.orderNumber} qabul qilindi!`,
         PREPARING: `👨‍🍳 Buyurtma #${order.orderNumber} tayyorlanmoqda!`,
@@ -796,56 +946,7 @@ export class TelegramBotRunner {
       const toastMsg = statusMessages[targetStatus] || `Holat yangilandi: ${targetStatus}`;
       await answerCb(toastMsg);
 
-      const nextInlineKeyboard =
-        targetStatus === 'COMPLETED' || targetStatus === 'REJECTED' || targetStatus === 'CANCELLED'
-          ? {
-              inline_keyboard: [
-                [
-                  {
-                    text: '📋 Saytda buyurtmani ko‘rish',
-                    web_app: { url: `${webAppUrl}/seller/orders/${order.id}` },
-                  },
-                ],
-              ],
-            }
-          : targetStatus === 'READY'
-            ? {
-                inline_keyboard: [
-                  [
-                    {
-                      text: '🚚 Dastafka qilindi (Yandex link yuborish)',
-                      web_app: { url: `${webAppUrl}/seller/orders/${order.id}?dispatch=1` },
-                    },
-                  ],
-                  [
-                    { text: '🎉 Topshirildi (Yakunlash)', callback_data: `order_status:${order.id}:COMPLETED` },
-                  ],
-                  [
-                    {
-                      text: '📋 Saytda boshqarish',
-                      web_app: { url: `${webAppUrl}/seller/orders/${order.id}` },
-                    },
-                  ],
-                ],
-              }
-            : {
-                inline_keyboard: [
-                  [
-                    ...(targetStatus === 'ACCEPTED'
-                      ? [{ text: '👨‍🍳 Tayyorlanmoqda', callback_data: `order_status:${order.id}:PREPARING` }]
-                      : []),
-                    ...(targetStatus === 'ACCEPTED' || targetStatus === 'PREPARING'
-                      ? [{ text: '📦 Tayyor', callback_data: `order_status:${order.id}:READY` }]
-                      : []),
-                  ],
-                  [
-                    {
-                      text: '📋 Saytda boshqarish',
-                      web_app: { url: `${webAppUrl}/seller/orders/${order.id}` },
-                    },
-                  ],
-                ],
-              };
+      const nextInlineKeyboard = this.buildSellerOrderInlineKeyboard(order.id, targetStatus, webAppUrl);
 
       if (messageId) {
         await fetch(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
@@ -856,7 +957,7 @@ export class TelegramBotRunner {
             message_id: messageId,
             reply_markup: nextInlineKeyboard,
           }),
-        });
+        }).catch(() => {});
       }
 
       const clientNotifNote = (statusResult as any)?.telegramNotification?.delivered
@@ -1484,18 +1585,37 @@ export class TelegramBotRunner {
     }
   }
 
+  private static formatOrderPlacedTimestamp(dateValue?: Date | string | null): string {
+    const dt = dateValue ? new Date(dateValue) : new Date();
+    const safeDate = Number.isNaN(dt.getTime()) ? new Date() : dt;
+    // Format consistently in Asia/Tashkent (UTC+5) as DD.MM.YYYY, HH:mm:ss
+    const tashkent = new Date(safeDate.getTime() + 5 * 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dd = pad(tashkent.getUTCDate());
+    const mm = pad(tashkent.getUTCMonth() + 1);
+    const yyyy = tashkent.getUTCFullYear();
+    const hh = pad(tashkent.getUTCHours());
+    const min = pad(tashkent.getUTCMinutes());
+    const ss = pad(tashkent.getUTCSeconds());
+    return `${dd}.${mm}.${yyyy}, ${hh}:${min}:${ss}`;
+  }
+
   /**
-   * Sends ALL orders linked to this Telegram user (customer orders + seller incoming orders) with product photos & full details
+   * Sends active or past orders linked to this Telegram user with full timestamp (date, year, time & seconds).
    */
   private static async sendMyOrders(
     token: string,
     chatId: number,
     telegramUsername?: string,
-    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>
+    ctx?: Awaited<ReturnType<typeof TelegramService.resolveChatRole>>,
+    mode: 'active' | 'history' = 'active'
   ) {
     const webAppUrl = this.getWebAppBaseUrl();
     const roleCtx = ctx || (await TelegramService.resolveChatRole(chatId, telegramUsername));
     const ordersKeyboard = this.getOrdersKeyboard(webAppUrl, roleCtx.role);
+    const activeStatuses: OrderStatus[] = ['PENDING', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'];
+    const pastStatuses: OrderStatus[] = ['COMPLETED', 'REJECTED', 'CANCELLED'];
+    const targetStatuses = mode === 'history' ? pastStatuses : activeStatuses;
 
     try {
       const userIds = roleCtx.users.map((u) => u.id);
@@ -1507,7 +1627,10 @@ export class TelegramBotRunner {
         if (linkedSeller) orClauses.push({ sellerId: linkedSeller.id });
 
         const orders = await prisma.order.findMany({
-          where: { OR: orClauses },
+          where: {
+            OR: orClauses,
+            status: { in: targetStatuses },
+          },
           include: {
             seller: true,
             items: {
@@ -1521,16 +1644,21 @@ export class TelegramBotRunner {
             },
           },
           orderBy: { createdAt: 'desc' },
-          take: 10,
+          take: 50,
         });
 
         if (orders.length === 0) {
+          const emptyText =
+            mode === 'history'
+              ? `📜 *Oldingi buyurtmalaringiz hozircha yo‘q.*\n\nFaol buyurtmalaringizni ko‘rish uchun *"📦 Buyurtmalarim"* tugmasini bosing.`
+              : linkedSeller
+                ? `📦 *Hozircha faol buyurtmalar yo‘q.*\n\nOldingi buyurtmalarni ko‘rish uchun pastdagi *"📜 Oldingi buyurtmalar"* tugmasidan yoki sotuvchi panelidan foydalanishingiz mumkin:`
+                : `📦 *Hozirda faol buyurtmalaringiz yo‘q.*\n\nOldingi yakunlangan buyurtmalaringizni ko‘rish uchun pastdagi *"📜 Oldingi buyurtmalar"* tugmasini bosing 👇`;
+
           await this.sendMessageWithMarkup(
             token,
             chatId,
-            linkedSeller
-              ? `📦 *Hozircha do‘koningizga yangi buyurtma kelmagan.*\n\nShirinliklaringizni saytdan boshqarishingiz mumkin:`
-              : `📦 *Buyurtmalaringiz hozircha yo‘q.*\n\nSayt yoki menyudan birinchi shirinligingizni buyurtma qilishingiz mumkin!`,
+            emptyText,
             {
               inline_keyboard: linkedSeller
                 ? [
@@ -1550,12 +1678,15 @@ export class TelegramBotRunner {
         await this.sendMessage(
           token,
           chatId,
-          `📦 *Oxirgi buyurtmalar (${orders.length} ta):*\nHar bir buyurtma rasmi, tarkibi va holati bilan 👇`
+          mode === 'history'
+            ? `📜 *Oldingi buyurtmalaringiz (${orders.length} ta):*\nTugallangan va bekor qilingan buyurtmalar 👇`
+            : `📦 *Faol buyurtmalaringiz (${orders.length} ta):*\nHar bir buyurtma qachon qilingani, tarkibi va holati bilan 👇`
         );
 
         for (const ord of orders) {
           const isSellerIncoming = Boolean(linkedSeller && ord.sellerId === linkedSeller.id);
           const statusTxt = TelegramService.formatStatusUz(ord.status);
+          const placedAtTxt = this.formatOrderPlacedTimestamp(ord.createdAt || ord.requestedDate);
           const itemsLines = ord.items
             .map((item) => {
               const unit = Number(item.unitPriceSnapshot ?? Number(item.lineTotal) / Math.max(1, item.quantity));
@@ -1572,11 +1703,12 @@ export class TelegramBotRunner {
           const caption =
             `${isSellerIncoming ? '📥 *KELGAN BUYURTMA*' : '📦 *BUYURTMA*'} *#${this.escapeMarkdown(ord.orderNumber)}*\n` +
             `📌 *Holati:* *${statusTxt}*\n` +
+            `🕒 *Buyurtma qilingan vaqt:* ${this.escapeMarkdown(placedAtTxt)}\n` +
             `🏪 *Do‘kon:* ${this.escapeMarkdown(ord.seller.storeName)}` +
             (ord.seller.publicPhone ? ` (${this.escapeMarkdown(ord.seller.publicPhone)})` : '') + `\n` +
             `👤 *Xaridor:* ${this.escapeMarkdown(ord.customerName)} (${this.escapeMarkdown(ord.customerPhone)})\n\n` +
             `🍰 *Tarkibi:*\n${itemsLines}\n\n` +
-            `📅 *Sana va vaqt:* ${this.escapeMarkdown(formattedDate)} (${this.escapeMarkdown(ord.requestedTime)})\n` +
+            `📅 *Yetkazish sana va vaqti:* ${this.escapeMarkdown(formattedDate)} (${this.escapeMarkdown(ord.requestedTime)})\n` +
             `🚚 *Usul:* ${ord.deliveryType === 'DELIVERY' ? 'Yetkazib berish' : 'Olib ketish'}` +
             (ord.deliveryAddress ? `\n📍 *Manzil:* ${this.escapeMarkdown(ord.deliveryAddress)}` : '') +
             `\n💰 *Jami:* *${Number(ord.total).toLocaleString('ru-RU')} ${ord.currency}*` +

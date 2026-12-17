@@ -126,11 +126,11 @@ export function buildOrdersKeyboard(webAppUrl: string, role: BotRole) {
   return {
     keyboard: [
       [
+        { text: '📜 Oldingi buyurtmalar' },
         { text: '📋 Buyurtmalarimni ochish', web_app: { url: `${webAppUrl}/account/orders` } },
-        { text: '🛒 Yangi buyurtma', web_app: { url: `${webAppUrl}/explore` } },
       ],
       [
-        { text: '🛍️ Savatcha', web_app: { url: `${webAppUrl}/cart` } },
+        { text: '🛒 Yangi buyurtma', web_app: { url: `${webAppUrl}/explore` } },
         { text: '⬅️ Ortga qaytish' },
       ],
     ],

@@ -23,6 +23,139 @@ export class AdminService {
     });
   }
 
+  private static async getLinkedTelegramChatIds(): Promise<Set<string>> {
+    const [users, sellers] = await Promise.all([
+      prisma.user
+        .findMany({
+          where: { telegramChatId: { not: null } },
+          select: { telegramChatId: true },
+        })
+        .catch(() => []),
+      prisma.sellerProfile
+        .findMany({
+          where: { telegramChatId: { not: null } },
+          select: { telegramChatId: true },
+        })
+        .catch(() => []),
+    ]);
+
+    const ids = new Set<string>();
+    for (const u of users) {
+      if (u.telegramChatId) ids.add(u.telegramChatId.toString());
+    }
+    for (const s of sellers) {
+      if (s.telegramChatId) ids.add(s.telegramChatId.toString());
+    }
+    return ids;
+  }
+
+  private static async getUnlinkedTelegramBotUsers(linkedChatIds?: Set<string>) {
+    const existingIds = linkedChatIds || (await this.getLinkedTelegramChatIds());
+    const rows = await prisma.platformSetting
+      .findMany({
+        where: { key: { startsWith: 'tg_bot_user:' } },
+      })
+      .catch(() => []);
+
+    const results: Array<{
+      id: string;
+      firstName: string;
+      lastName: string;
+      phone: string;
+      email: string | null;
+      role: UserRole;
+      status: UserStatus;
+      mustChangePassword: boolean;
+      telegramChatId: string;
+      telegramUsername: string | null;
+      telegramConnected: boolean;
+      isBotOnly: boolean;
+      registrationSource: 'TELEGRAM_BOT';
+      createdAt: Date;
+      sellerProfile: null;
+    }> = [];
+
+    for (const row of rows) {
+      const val = (row.value as Record<string, any> | null) || {};
+      const chatId = String(val.chatId || row.key.replace('tg_bot_user:', '')).trim();
+      if (!chatId || existingIds.has(chatId)) continue;
+
+      const startedAtRaw = val.startedAt || val.lastSeenAt || row.updatedAt;
+      const createdAt = startedAtRaw ? new Date(startedAtRaw) : row.updatedAt;
+
+      results.push({
+        id: `tg-bot-${chatId}`,
+        firstName: String(val.firstName || 'Telegram').trim(),
+        lastName: String(val.lastName || '').trim(),
+        phone: `tg_${chatId}`,
+        email: null,
+        role: 'CUSTOMER',
+        status: 'ACTIVE',
+        mustChangePassword: false,
+        telegramChatId: chatId,
+        telegramUsername: val.username ? String(val.username) : null,
+        telegramConnected: true,
+        isBotOnly: true,
+        registrationSource: 'TELEGRAM_BOT',
+        createdAt: Number.isNaN(createdAt.getTime()) ? row.updatedAt : createdAt,
+        sellerProfile: null,
+      });
+    }
+
+    return results;
+  }
+
+  private static serializeAdminUser(u: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    email: string | null;
+    role: UserRole;
+    status: UserStatus;
+    mustChangePassword: boolean;
+    telegramChatId: bigint | null;
+    telegramUsername: string | null;
+    createdAt: Date;
+    sellerProfile: {
+      id: string;
+      storeName: string;
+      approvalStatus: SellerApprovalStatus;
+      telegramConnected?: boolean;
+    } | null;
+  }) {
+    const telegramConnected = Boolean(u.telegramChatId || u.sellerProfile?.telegramConnected);
+    const registrationSource: 'GOOGLE' | 'TELEGRAM' | 'WEB' = u.phone.startsWith('google_')
+      ? 'GOOGLE'
+      : u.phone.startsWith('tg_') || telegramConnected
+        ? 'TELEGRAM'
+        : 'WEB';
+
+    return {
+      id: u.id,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      phone: u.phone,
+      email: u.email,
+      role: u.role,
+      status: u.status,
+      mustChangePassword: u.mustChangePassword,
+      telegramChatId: u.telegramChatId ? u.telegramChatId.toString() : null,
+      telegramUsername: u.telegramUsername || null,
+      telegramConnected,
+      isBotOnly: false,
+      registrationSource,
+      createdAt: u.createdAt,
+      sellerProfile: u.sellerProfile
+        ? {
+            id: u.sellerProfile.id,
+            storeName: u.sellerProfile.storeName,
+            approvalStatus: u.sellerProfile.approvalStatus,
+          }
+        : null,
+    };
+  }
+
   static async getPlatformStats() {
     const [
       totalUsers,
@@ -37,6 +170,7 @@ export class AdminService {
       recentUsers,
       recentOrders,
       recentAuditLogs,
+      botOnlyUsers,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.user.count({ where: { role: 'CUSTOMER' } }),
@@ -54,7 +188,16 @@ export class AdminService {
       prisma.user.findMany({
         take: 5,
         orderBy: { createdAt: 'desc' },
-        select: { id: true, firstName: true, lastName: true, phone: true, role: true, createdAt: true },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          phone: true,
+          role: true,
+          telegramChatId: true,
+          telegramUsername: true,
+          createdAt: true,
+        },
       }),
       prisma.order.findMany({
         take: 5,
@@ -71,6 +214,7 @@ export class AdminService {
           user: { select: { firstName: true, lastName: true, email: true } },
         },
       }),
+      this.getUnlinkedTelegramBotUsers(),
     ]);
 
     let totalOrders = 0;
@@ -91,11 +235,39 @@ export class AdminService {
       }
     }
 
+    const combinedRecentUsers = [
+      ...recentUsers.map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        phone: u.phone,
+        role: u.role,
+        telegramConnected: Boolean(u.telegramChatId),
+        telegramUsername: u.telegramUsername || null,
+        isBotOnly: false,
+        createdAt: u.createdAt,
+      })),
+      ...botOnlyUsers.map((b) => ({
+        id: b.id,
+        firstName: b.firstName,
+        lastName: b.lastName,
+        phone: b.phone,
+        role: b.role,
+        telegramConnected: true,
+        telegramUsername: b.telegramUsername,
+        isBotOnly: true,
+        createdAt: b.createdAt,
+      })),
+    ]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 5);
+
     return {
       users: {
-        total: totalUsers,
-        customers: totalCustomers,
+        total: totalUsers + botOnlyUsers.length,
+        customers: totalCustomers + botOnlyUsers.length,
         sellers: totalSellers,
+        telegramBotOnly: botOnlyUsers.length,
       },
       sellers: {
         pending: pendingSellers,
@@ -114,31 +286,43 @@ export class AdminService {
         totalRevenue,
       },
       recent: {
-        users: recentUsers,
+        users: combinedRecentUsers,
         orders: recentOrders,
         auditLogs: recentAuditLogs,
       },
     };
   }
 
-  static async getUsers(params: { search?: string; role?: UserRole; status?: UserStatus; page?: number | string; limit?: number | string }) {
+  static async getUsers(params: {
+    search?: string;
+    role?: UserRole;
+    status?: UserStatus;
+    source?: string;
+    page?: number | string;
+    limit?: number | string;
+  }) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(200, Math.max(1, Number(params.limit) || 100));
     const skip = (page - 1) * limit;
+    const rawSearch = (params.search || '').trim();
+    const cleanUsernameSearch = rawSearch.replace(/^@/, '');
 
     const where: any = {};
     if (params.role) where.role = params.role;
     if (params.status) where.status = params.status;
-    if (params.search) {
+    if (rawSearch) {
       where.OR = [
-        { firstName: { contains: params.search, mode: 'insensitive' } },
-        { lastName: { contains: params.search, mode: 'insensitive' } },
-        { phone: { contains: params.search, mode: 'insensitive' } },
-        { email: { contains: params.search, mode: 'insensitive' } },
+        { firstName: { contains: rawSearch, mode: 'insensitive' } },
+        { lastName: { contains: rawSearch, mode: 'insensitive' } },
+        { phone: { contains: rawSearch, mode: 'insensitive' } },
+        { email: { contains: rawSearch, mode: 'insensitive' } },
+        ...(cleanUsernameSearch
+          ? [{ telegramUsername: { contains: cleanUsernameSearch, mode: 'insensitive' } }]
+          : []),
       ];
     }
 
-    const [users, total] = await Promise.all([
+    const [dbUsers, botOnlyUsers] = await Promise.all([
       prisma.user.findMany({
         where,
         select: {
@@ -150,15 +334,55 @@ export class AdminService {
           role: true,
           status: true,
           mustChangePassword: true,
+          telegramChatId: true,
+          telegramUsername: true,
           createdAt: true,
-          sellerProfile: { select: { id: true, storeName: true, approvalStatus: true } },
+          sellerProfile: {
+            select: { id: true, storeName: true, approvalStatus: true, telegramConnected: true },
+          },
         },
         orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
       }),
-      prisma.user.count({ where }),
+      this.getUnlinkedTelegramBotUsers(),
     ]);
+
+    const searchLower = rawSearch.toLowerCase();
+    const usernameSearchLower = cleanUsernameSearch.toLowerCase();
+    const filteredBotUsers = botOnlyUsers.filter((b) => {
+      if (params.role && b.role !== params.role) return false;
+      if (params.status && b.status !== params.status) return false;
+      if (searchLower) {
+        const hay = [
+          b.firstName,
+          b.lastName,
+          b.phone,
+          b.telegramChatId,
+          b.telegramUsername || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(searchLower) && !(usernameSearchLower && hay.includes(usernameSearchLower))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const sourceFilter = (params.source || '').toUpperCase();
+    const serializedDbUsers = dbUsers.map((u) => this.serializeAdminUser(u));
+
+    const combined = [...serializedDbUsers, ...filteredBotUsers].filter((u) => {
+      if (!sourceFilter) return true;
+      if (sourceFilter === 'TELEGRAM') {
+        return u.telegramConnected || u.isBotOnly || u.registrationSource === 'TELEGRAM' || u.registrationSource === 'TELEGRAM_BOT';
+      }
+      return u.registrationSource === sourceFilter;
+    });
+
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const total = combined.length;
+    const users = combined.slice(skip, skip + limit);
 
     return { users, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }

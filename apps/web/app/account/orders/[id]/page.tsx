@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
 import { Textarea } from '@/components/ui/textarea';
-import { formatPrice, formatDate } from '@/lib/utils';
+import { formatPrice, formatDate, formatDateTimeWithSeconds } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { ORDER_PROGRESS_STEPS, getOrderStatusMeta } from '@/lib/order-status';
@@ -145,7 +145,9 @@ export default function OrderDetailsPage() {
             <h1 className="text-2xl font-black text-[#29252A]">#{order.orderNumber}</h1>
             <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
           </div>
-          <p className="text-xs text-[#817781] mt-1">{formatDate(order.createdAt)}</p>
+          <p className="text-xs text-[#817781] mt-1">
+            {formatDateTimeWithSeconds(order.createdAt)}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">

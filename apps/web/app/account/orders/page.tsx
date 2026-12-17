@@ -13,11 +13,13 @@ import {
   ExternalLink,
   RefreshCw,
   Send,
+  Clock,
+  History,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
-import { formatPrice, formatDate } from '@/lib/utils';
+import { formatPrice, formatDate, formatDateTimeWithSeconds } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { ORDER_PROGRESS_STEPS, getOrderStatusMeta } from '@/lib/order-status';
@@ -29,6 +31,7 @@ function OrdersContent() {
 
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'active' | 'history'>('active');
   const [tgStatus, setTgStatus] = useState<{ connected: boolean; botUrl?: string } | null>(null);
 
   const fetchOrders = useCallback(async (silent = false) => {
@@ -74,6 +77,14 @@ function OrdersContent() {
       tgConnected: '✅ Telegram bot xabarlari yoqilgan',
       courierBanner: 'Buyurtmangiz yo‘lga chiqdi! Tez orada yetib keladi',
       yandexBtn: 'Yandex xaritadan kuzatish',
+      activeTabLabel: 'Faol buyurtmalar',
+      historyTabLabel: 'Oldingi buyurtmalar',
+      orderedAtLabel: 'Buyurtma qilingan:',
+      noActiveTitle: 'Hozirda faol buyurtmalaringiz yo‘q',
+      noActiveDesc: 'Yakunlangan va avvalgi buyurtmalaringizni "Oldingi buyurtmalar" bo‘limida ko‘rishingiz mumkin.',
+      viewHistoryBtn: 'Oldingi buyurtmalarni ko‘rish',
+      noHistoryTitle: 'Oldingi buyurtmalar tarixi bo‘sh',
+      noHistoryDesc: 'Yakunlangan yoki bekor qilingan buyurtmalar shu yerda saqlanadi.',
     },
     ru: {
       refresh: 'Обновить',
@@ -85,6 +96,14 @@ function OrdersContent() {
       tgConnected: '✅ Уведомления в Telegram подключены',
       courierBanner: 'Заказ уже в пути! Скоро будет доставлен',
       yandexBtn: 'Отследить в Yandex',
+      activeTabLabel: 'Активные заказы',
+      historyTabLabel: 'Предыдущие заказы',
+      orderedAtLabel: 'Оформлен:',
+      noActiveTitle: 'Сейчас нет активных заказов',
+      noActiveDesc: 'Завершённые заказы можно посмотреть во вкладке «Предыдущие заказы».',
+      viewHistoryBtn: 'Посмотреть предыдущие',
+      noHistoryTitle: 'История заказов пуста',
+      noHistoryDesc: 'Здесь будут отображаться завершённые или отменённые заказы.',
     },
     en: {
       refresh: 'Refresh',
@@ -96,8 +115,21 @@ function OrdersContent() {
       tgConnected: '✅ Telegram notifications enabled',
       courierBanner: 'Your order is on the way! Arriving soon',
       yandexBtn: 'Track on Yandex',
+      activeTabLabel: 'Active orders',
+      historyTabLabel: 'Previous orders',
+      orderedAtLabel: 'Placed at:',
+      noActiveTitle: 'No active orders right now',
+      noActiveDesc: 'Finished orders are available under "Previous orders".',
+      viewHistoryBtn: 'View previous orders',
+      noHistoryTitle: 'No previous orders yet',
+      noHistoryDesc: 'Completed or cancelled orders will appear here.',
     },
   }[lang];
+
+  const pastStatuses = new Set(['COMPLETED', 'REJECTED', 'CANCELLED']);
+  const activeOrders = orders.filter((o) => !pastStatuses.has(o.status));
+  const pastOrders = orders.filter((o) => pastStatuses.has(o.status));
+  const displayedOrders = activeTab === 'history' ? pastOrders : activeOrders;
 
   return (
     <div className="space-y-6">
@@ -160,9 +192,40 @@ function OrdersContent() {
             <div key={i} className="bg-white rounded-3xl p-6 border border-[#EEE6E9] animate-pulse h-32" />
           ))}
         </div>
-      ) : orders.length > 0 ? (
-        <div className="space-y-4">
-          {orders.map((order) => {
+      ) : (
+        <>
+          {orders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#EEE6E9] pb-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab('active')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold transition-colors ${
+                  activeTab === 'active'
+                    ? 'bg-[#E85D8E] text-white shadow-sm'
+                    : 'bg-white text-[#29252A] border border-[#EEE6E9] hover:border-[#E85D8E]'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                {copy.activeTabLabel} ({activeOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold transition-colors ${
+                  activeTab === 'history'
+                    ? 'bg-[#E85D8E] text-white shadow-sm'
+                    : 'bg-white text-[#29252A] border border-[#EEE6E9] hover:border-[#E85D8E]'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                {copy.historyTabLabel} ({pastOrders.length})
+              </button>
+            </div>
+          )}
+
+          {displayedOrders.length > 0 ? (
+            <div className="space-y-4">
+              {displayedOrders.map((order) => {
             const firstItem = order.items?.[0];
             const itemCount = order.items?.reduce((sum: number, i: any) => sum + i.quantity, 0) || 0;
             const statusMeta = getOrderStatusMeta(order.status, lang);
@@ -206,7 +269,12 @@ function OrdersContent() {
                         {order.items?.length > 1 && ` (+${order.items.length - 1})`}
                       </p>
 
-                      <div className="flex items-center gap-3 text-xs text-[#817781] pt-1">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#817781] pt-1">
+                        <span className="inline-flex items-center gap-1 font-medium text-[#29252A]">
+                          <Clock className="w-3.5 h-3.5 text-[#E85D8E]" />
+                          {copy.orderedAtLabel} {formatDateTimeWithSeconds(order.createdAt)}
+                        </span>
+                        <span>•</span>
                         <span>
                           {formatDate(order.requestedDate)} ({order.requestedTime})
                         </span>
@@ -291,13 +359,34 @@ function OrdersContent() {
             );
           })}
         </div>
-      ) : (
-        <EmptyState
-          title="No orders placed yet"
-          description="Explore our confectionery catalog and order your first batch of homemade sweets!"
-          actionText="Explore Sweets"
-          actionHref="/explore"
-        />
+          ) : orders.length > 0 ? (
+            <div className="bg-white rounded-3xl border border-[#EEE6E9] p-8 text-center space-y-3">
+              <p className="font-bold text-base text-[#29252A]">
+                {activeTab === 'history' ? copy.noHistoryTitle : copy.noActiveTitle}
+              </p>
+              <p className="text-xs text-[#817781] max-w-md mx-auto">
+                {activeTab === 'history' ? copy.noHistoryDesc : copy.noActiveDesc}
+              </p>
+              {activeTab === 'active' && pastOrders.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveTab('history')}
+                  className="rounded-xl"
+                >
+                  <History className="w-3.5 h-3.5 mr-1.5" /> {copy.viewHistoryBtn} ({pastOrders.length})
+                </Button>
+              )}
+            </div>
+          ) : (
+            <EmptyState
+              title="No orders placed yet"
+              description="Explore our confectionery catalog and order your first batch of homemade sweets!"
+              actionText="Explore Sweets"
+              actionHref="/explore"
+            />
+          )}
+        </>
       )}
     </div>
   );

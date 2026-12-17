@@ -81,17 +81,20 @@ export default function SellerOrdersPage() {
       await fetchOrders(true);
 
       const tgDelivered = res?.telegramNotification?.delivered;
-      if (tgDelivered) {
-        setFeedbackMsg({
-          type: 'success',
-          text:
-            lang === 'ru'
-              ? 'Статус обновлён и отправлен клиенту в Telegram бот.'
-              : lang === 'en'
-                ? 'Status updated and sent to the customer on Telegram.'
-                : 'Buyurtma holati yangilandi va mijozga Telegram botga yuborildi!',
-        });
-      }
+      setFeedbackMsg({
+        type: tgDelivered ? 'success' : 'info',
+        text: tgDelivered
+          ? lang === 'ru'
+            ? 'Статус обновлён и отправлен клиенту в Telegram бот.'
+            : lang === 'en'
+              ? 'Status updated and sent to the customer on Telegram.'
+              : 'Buyurtma holati yangilandi va mijozga Telegram botga yuborildi!'
+          : lang === 'ru'
+            ? 'Статус обновлён на сайте (клиент ещё не подключил Telegram бот).'
+            : lang === 'en'
+              ? 'Status updated on the site (customer has not linked Telegram yet).'
+              : 'Buyurtma holati saytda yangilandi! (Mijoz hali Telegram botni ulamagan.)',
+      });
     } catch (err: any) {
       alert(err.message || 'Failed to update order status');
     } finally {

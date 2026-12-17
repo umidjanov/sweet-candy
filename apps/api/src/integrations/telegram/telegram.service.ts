@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { OrderStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { env, getPublicAppUrl } from '../../config/env';
+import { hashPassword } from '../../utils/password';
 import { BotRole, buildRoleMainKeyboard } from './telegram-keyboards';
 
 export interface VerifiedWebAppUser {
@@ -362,6 +363,42 @@ export class TelegramService {
     };
   }
 
+  /**
+   * Records or updates a Telegram bot visitor/subscriber so admins can see all bot users in /admin/users.
+   */
+  static async recordBotSubscriber(params: {
+    chatId: number | string | bigint;
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+  }): Promise<void> {
+    const chatStr = String(params.chatId);
+    if (!chatStr || chatStr.startsWith('-')) return;
+    const key = `tg_bot_user:${chatStr}`;
+    const nowIso = new Date().toISOString();
+
+    try {
+      const existing = await prisma.platformSetting.findUnique({ where: { key } });
+      const prev = (existing?.value as Record<string, unknown> | null) || {};
+      const nextValue = {
+        chatId: chatStr,
+        firstName: (params.firstName || (prev.firstName as string) || 'Telegram').trim(),
+        lastName: (params.lastName ?? (prev.lastName as string) ?? '').trim(),
+        username: params.username !== undefined ? params.username || null : (prev.username as string | null) ?? null,
+        startedAt: (prev.startedAt as string) || nowIso,
+        lastSeenAt: nowIso,
+      };
+
+      await prisma.platformSetting.upsert({
+        where: { key },
+        update: { value: nextValue as object },
+        create: { key, value: nextValue as object },
+      });
+    } catch {
+      // Non-fatal: never block bot replies if DB write fails in tests or transient outage
+    }
+  }
+
   static async linkCustomerByPhone(
     chatId: number | string,
     rawPhone: string,
@@ -383,6 +420,63 @@ export class TelegramService {
     );
 
     return { matchedCount: matchingUsers.length };
+  }
+
+  /**
+   * Links an existing account by shared phone contact or registers a new CUSTOMER user directly from Telegram bot.
+   */
+  static async linkOrRegisterCustomerByPhone(
+    chatId: number | string,
+    rawPhone: string,
+    username?: string,
+    profile?: { firstName?: string; lastName?: string }
+  ): Promise<{ matchedCount: number; created: boolean }> {
+    const existingLink = await this.linkCustomerByPhone(chatId, rawPhone, username);
+    if (existingLink.matchedCount > 0) {
+      return { matchedCount: existingLink.matchedCount, created: false };
+    }
+
+    const digits = rawPhone.replace(/\D/g, '');
+    if (digits.length < 7) {
+      return { matchedCount: 0, created: false };
+    }
+
+    const normalizedPhone = `+${digits}`;
+    const bigChatId = BigInt(chatId);
+
+    const existingByChat = await prisma.user.findFirst({
+      where: { telegramChatId: bigChatId },
+      select: { id: true, phone: true },
+    });
+
+    if (existingByChat) {
+      await prisma.user.update({
+        where: { id: existingByChat.id },
+        data: {
+          ...(existingByChat.phone.startsWith('tg_') ? { phone: normalizedPhone } : {}),
+          ...(username !== undefined ? { telegramUsername: username } : {}),
+        },
+      });
+      return { matchedCount: 1, created: false };
+    }
+
+    const passwordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
+    await prisma.user.create({
+      data: {
+        firstName: (profile?.firstName || 'Telegram').trim(),
+        lastName: (profile?.lastName || '').trim(),
+        phone: normalizedPhone,
+        passwordHash,
+        role: 'CUSTOMER',
+        status: 'ACTIVE',
+        telegramChatId: bigChatId,
+        telegramUsername: username || null,
+        customerProfile: { create: {} },
+        cart: { create: {} },
+      },
+    });
+
+    return { matchedCount: 1, created: true };
   }
 
   static formatStatusUz(status: string): string {
@@ -503,7 +597,13 @@ export class TelegramService {
         where: { id: orderId },
         include: {
           items: true,
-          seller: true,
+          seller: {
+            include: {
+              user: {
+                select: { telegramChatId: true },
+              },
+            },
+          },
         },
       });
 
@@ -511,8 +611,18 @@ export class TelegramService {
         return { delivered: false, error: 'Order not found' };
       }
 
-      if (!order.seller.telegramConnected || !order.seller.telegramChatId) {
+      const sellerChatId = order.seller.telegramChatId || order.seller.user?.telegramChatId || null;
+      if (!sellerChatId) {
         return { delivered: false, error: 'Seller has not connected Telegram' };
+      }
+
+      if (!order.seller.telegramChatId || !order.seller.telegramConnected) {
+        await prisma.sellerProfile
+          .update({
+            where: { id: order.sellerId },
+            data: { telegramChatId: sellerChatId, telegramConnected: true },
+          })
+          .catch(() => {});
       }
 
       // Check if duplicate notification was already delivered
@@ -535,9 +645,12 @@ export class TelegramService {
         })
         .join('\n');
 
-      const formattedSubtotal = Number(order.subtotal).toLocaleString('ru-RU');
-      const formattedDeliveryFee = Number(order.deliveryFee).toLocaleString('ru-RU');
-      const formattedTotal = Number(order.total).toLocaleString('ru-RU');
+      const deliveryFeeVal = Number(order.deliveryFee ?? 0);
+      const totalVal = Number(order.total ?? 0);
+      const subtotalVal = Number(order.subtotal ?? Math.max(0, totalVal - deliveryFeeVal));
+      const formattedSubtotal = subtotalVal.toLocaleString('ru-RU');
+      const formattedDeliveryFee = deliveryFeeVal.toLocaleString('ru-RU');
+      const formattedTotal = totalVal.toLocaleString('ru-RU');
       const formattedDate = new Date(order.requestedDate).toLocaleDateString('uz-UZ', {
         day: 'numeric',
         month: 'long',
@@ -545,23 +658,23 @@ export class TelegramService {
       });
 
       const messageText =
-        `🔔 *SIZGA YANGI BUYURTMA KELDI — Sweet CANDY*\n` +
+        `🔔 *SIZGA YANGI BUYURTMA KELDI (Yangi zakaz) — Sweet CANDY*\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `*Do‘kon:* ${this.escapeMarkdown(order.seller.storeName)}\n` +
-        `*Buyurtma raqami:* #${this.escapeMarkdown(order.orderNumber)}\n` +
-        `*Xaridor:* ${this.escapeMarkdown(order.customerName)}\n` +
-        `*Telefon:* ${this.escapeMarkdown(order.customerPhone)}\n\n` +
-        `*Buyurtma tarkibi (${order.items.length} xil):*\n${itemsSummary}\n\n` +
-        `*Yetkazish sanasi:* ${this.escapeMarkdown(formattedDate)}\n` +
-        `*Yetkazish vaqti:* ${this.escapeMarkdown(order.requestedTime)}\n` +
-        `*Yetkazish turi:* ${order.deliveryType === 'DELIVERY' ? '🚚 Yetkazib berish' : '🏪 Olib ketish'}\n` +
-        (order.deliveryAddress ? `*Yetkazish manzili:* ${this.escapeMarkdown(order.deliveryAddress)}\n` : '') +
-        `*Mahsulotlar summasi:* ${formattedSubtotal} ${order.currency}\n` +
-        (order.deliveryType === 'DELIVERY' ? `*Yetkazib berish haqi:* ${formattedDeliveryFee} ${order.currency}\n` : '') +
-        `*Umumiy jami summa:* ${formattedTotal} ${order.currency}\n` +
-        (order.customerMessage ? `*Mijoz izohi:* "${this.escapeMarkdown(order.customerMessage)}"\n` : '') +
+        `🏪 *Do‘kon:* ${this.escapeMarkdown(order.seller.storeName)}\n` +
+        `🧾 *Buyurtma raqami:* #${this.escapeMarkdown(order.orderNumber)}\n` +
+        `👤 *Xaridor:* ${this.escapeMarkdown(order.customerName)}\n` +
+        `📞 *Telefon:* ${this.escapeMarkdown(order.customerPhone)}\n\n` +
+        `🧁 *Buyurtma tarkibi (${order.items.length} xil):*\n${itemsSummary}\n\n` +
+        `📅 *Qachon kerak (Sana):* ${this.escapeMarkdown(formattedDate)}\n` +
+        `⏰ *Vaqti:* ${this.escapeMarkdown(order.requestedTime)}\n` +
+        `📍 *Qayerga / Turi:* ${order.deliveryType === 'DELIVERY' ? '🚚 Yetkazib berish' : '🏪 O‘zi olib ketadi'}\n` +
+        (order.deliveryAddress ? `🏠 *Manzil:* ${this.escapeMarkdown(order.deliveryAddress)}\n` : '') +
+        `💵 *Mahsulotlar:* ${formattedSubtotal} ${order.currency}\n` +
+        (order.deliveryType === 'DELIVERY' ? `🚕 *Yetkazib berish haqi:* ${formattedDeliveryFee} ${order.currency}\n` : '') +
+        `💰 *Umumiy summa:* *${formattedTotal} ${order.currency}*\n` +
+        (order.customerMessage ? `📝 *Mijoz izohi:* "${this.escapeMarkdown(order.customerMessage)}"\n` : '') +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `Buyurtmani qabul qilish yoki boshqarish uchun quyidagi tugmalardan foydalaning 👇`;
+        `Buyurtmani botdan yoki saytdan qabul qilib boshqarishingiz mumkin 👇`;
 
       const appUrl = getPublicAppUrl();
 
@@ -573,7 +686,7 @@ export class TelegramService {
           ],
           [
             {
-              text: '📋 Buyurtmani boshqarish (Sayt)',
+              text: '📋 Saytda ko‘rish / Boshqarish',
               web_app: { url: `${appUrl}/seller/orders/${order.id}` },
             },
           ],
@@ -584,7 +697,7 @@ export class TelegramService {
         data: {
           orderId: order.id,
           sellerId: order.sellerId,
-          chatId: order.seller.telegramChatId,
+          chatId: sellerChatId,
           messagePayload: messageText,
           isDelivered: false,
         },
@@ -594,7 +707,7 @@ export class TelegramService {
 
       // If no BOT token is configured, log in development mode
       if (!botToken) {
-        console.warn(`[Telegram Simulator] No TELEGRAM_BOT_TOKEN set. Notification logged for chat ${order.seller.telegramChatId}`);
+        console.warn(`[Telegram Simulator] No TELEGRAM_BOT_TOKEN set. Notification logged for chat ${sellerChatId}`);
         await prisma.telegramNotification.update({
           where: { id: notificationLog.id },
           data: {
@@ -606,7 +719,7 @@ export class TelegramService {
       }
 
       // Send to Telegram API
-      const result = await this.sendDirectMessage(order.seller.telegramChatId.toString(), messageText, replyMarkup);
+      const result = await this.sendDirectMessage(sellerChatId.toString(), messageText, replyMarkup);
 
       if (result.ok) {
         await prisma.telegramNotification.update({
@@ -631,6 +744,110 @@ export class TelegramService {
     } catch (err: any) {
       console.error('Error sending Telegram notification:', err);
       return { delivered: false, error: err.message };
+    }
+  }
+
+  /**
+   * Resolves a customer's Telegram chat ID from their User record or matching phone number.
+   */
+  private static async resolveCustomerTelegramChatId(
+    customerChatId?: bigint | null,
+    customerPhone?: string | null
+  ): Promise<string | null> {
+    if (customerChatId) return customerChatId.toString();
+    const last9 = (customerPhone || '').replace(/\D/g, '').slice(-9);
+    if (last9.length < 7) return null;
+
+    const matchedUser = await prisma.user
+      .findFirst({
+        where: {
+          phone: { endsWith: last9 },
+          telegramChatId: { not: null },
+        },
+        select: { telegramChatId: true },
+      })
+      .catch(() => null);
+
+    return matchedUser?.telegramChatId ? matchedUser.telegramChatId.toString() : null;
+  }
+
+  /**
+   * Sends confirmation to the customer's Telegram chat right after placing an order.
+   */
+  static async sendCustomerOrderPlacedNotification(orderId: string): Promise<{ delivered: boolean; reason?: string }> {
+    try {
+      const order = await prisma.order.findUnique({
+        where: { id: orderId },
+        include: {
+          items: true,
+          customer: {
+            select: {
+              id: true,
+              firstName: true,
+              telegramChatId: true,
+            },
+          },
+          seller: {
+            select: {
+              id: true,
+              storeName: true,
+              publicPhone: true,
+            },
+          },
+        },
+      });
+
+      if (!order) {
+        return { delivered: false, reason: 'ORDER_NOT_FOUND' };
+      }
+
+      const targetChatId = await this.resolveCustomerTelegramChatId(
+        order.customer?.telegramChatId,
+        order.customerPhone
+      );
+      if (!targetChatId) {
+        return { delivered: false, reason: 'CUSTOMER_NOT_LINKED' };
+      }
+
+      const appUrl = getPublicAppUrl();
+      const orderNum = this.escapeMarkdown(order.orderNumber);
+      const storeName = this.escapeMarkdown(order.seller.storeName);
+      const custName = this.escapeMarkdown(order.customerName || order.customer?.firstName || 'Mijoz');
+      const formattedTotal = Number(order.total).toLocaleString('ru-RU');
+      const formattedDate = new Date(order.requestedDate).toLocaleDateString('uz-UZ', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+      const itemsSummary = order.items
+        .map((item) => `• ${this.escapeMarkdown(item.productNameSnapshot)} x${item.quantity}`)
+        .join('\n');
+
+      const text =
+        `📩 *Buyurtmangiz jo‘natildi! — Sweet CANDY*\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Salom, *${custName}*! Buyurtmangiz muvaffaqiyatli yuborildi.\n\n` +
+        `🧾 *Buyurtma raqami:* #${orderNum}\n` +
+        `🏪 *Do‘kon:* ${storeName}\n` +
+        (itemsSummary ? `🧁 *Tarkibi:*\n${itemsSummary}\n` : '') +
+        `📅 *Sana va vaqt:* ${this.escapeMarkdown(formattedDate)} (${this.escapeMarkdown(order.requestedTime)})\n` +
+        `📍 *Yetkazish:* ${order.deliveryType === 'DELIVERY' ? `🚚 ${this.escapeMarkdown(order.deliveryAddress || 'Yetkazib berish')}` : '🏪 Olib ketish'}\n` +
+        `💰 *Jami summa:* *${formattedTotal} ${order.currency}*\n\n` +
+        `⏳ Sotuvchi buyurtmangizni ko‘rib chiqmoqda. Qabul qilingach darhol xabar beramiz!`;
+
+      const result = await this.sendDirectMessage(targetChatId, text, {
+        inline_keyboard: [
+          [{ text: '📦 Buyurtmani saytda ko‘rish', web_app: { url: `${appUrl}/account/orders/${order.id}` } }],
+        ],
+      });
+
+      if (!result.ok) {
+        return { delivered: false, reason: result.description || 'TELEGRAM_SEND_FAILED' };
+      }
+
+      return { delivered: true };
+    } catch (err: any) {
+      return { delivered: false, reason: err?.message || 'TELEGRAM_ERROR' };
     }
   }
 
@@ -667,7 +884,11 @@ export class TelegramService {
         return { delivered: false, reason: 'ORDER_NOT_FOUND' };
       }
 
-      if (!order.customer?.telegramChatId) {
+      const targetChatId = await this.resolveCustomerTelegramChatId(
+        order.customer?.telegramChatId,
+        order.customerPhone
+      );
+      if (!targetChatId) {
         return { delivered: false, reason: 'CUSTOMER_NOT_LINKED' };
       }
 
@@ -675,7 +896,7 @@ export class TelegramService {
       const trackingUrl = options?.trackingUrl || order.trackingUrl || '';
       const orderNum = this.escapeMarkdown(order.orderNumber);
       const storeName = this.escapeMarkdown(order.seller.storeName);
-      const custName = this.escapeMarkdown(order.customerName || order.customer.firstName);
+      const custName = this.escapeMarkdown(order.customerName || order.customer?.firstName || 'Mijoz');
 
       let text = '';
       const inlineRows: any[] = [];
@@ -702,7 +923,7 @@ export class TelegramService {
           break;
         case 'OUT_FOR_DELIVERY':
           text =
-            `🚚 *Buyurtmangiz yo‘lga chiqdi! — Sweet CANDY*\n` +
+            `🚚 *Buyurtmangiz yo‘lga chiqdi (yetkazilmoqda)! — Sweet CANDY*\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n` +
             `Salom, *${custName}*!\n` +
             `*#${orderNum}* raqamli buyurtmangiz tayyor bo‘ldi va kuryer orqali jo‘natildi.\n` +
@@ -737,7 +958,7 @@ export class TelegramService {
         { text: '📦 Buyurtmani saytda ko‘rish', web_app: { url: `${appUrl}/account/orders/${order.id}` } },
       ]);
 
-      const result = await this.sendDirectMessage(order.customer.telegramChatId.toString(), text, {
+      const result = await this.sendDirectMessage(targetChatId, text, {
         inline_keyboard: inlineRows,
       });
 

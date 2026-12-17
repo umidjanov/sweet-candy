@@ -27,3 +27,16 @@ export function formatDate(dateStr: string | Date): string {
   });
 }
 
+export function formatDateTimeWithSeconds(dateStr: string | Date): string {
+  const dt = new Date(dateStr);
+  if (Number.isNaN(dt.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const dd = pad(dt.getDate());
+  const mm = pad(dt.getMonth() + 1);
+  const yyyy = dt.getFullYear();
+  const hh = pad(dt.getHours());
+  const min = pad(dt.getMinutes());
+  const ss = pad(dt.getSeconds());
+  return `${dd}.${mm}.${yyyy}, ${hh}:${min}:${ss}`;
+}
+

@@ -173,9 +173,12 @@ export class OrderService {
       return order;
     });
 
-    // 5. Dispatch Telegram notification before returning (awaited inside try/catch so serverless environments deliver reliably)
+    // 5. Dispatch Telegram notifications to both seller and customer before returning
     try {
-      await TelegramService.sendOrderNotification(newOrder.id);
+      await Promise.allSettled([
+        TelegramService.sendOrderNotification(newOrder.id),
+        TelegramService.sendCustomerOrderPlacedNotification(newOrder.id),
+      ]);
     } catch (err) {
       console.error(`Telegram notification error for order ${newOrder.id}:`, err);
     }

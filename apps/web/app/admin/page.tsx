@@ -142,9 +142,20 @@ export default function AdminOverviewPage() {
                     <span className="font-bold text-sm block">
                       {u.firstName} {u.lastName}
                     </span>
-                    <span className="text-[#817781]">{u.phone}</span>
+                    <span className="text-[#817781]">
+                      {u.telegramUsername
+                        ? `@${u.telegramUsername}`
+                        : typeof u.phone === 'string' && u.phone.startsWith('tg_')
+                          ? `Telegram ID: ${u.phone.replace('tg_', '')}`
+                          : typeof u.phone === 'string' && u.phone.startsWith('google_')
+                            ? 'Google'
+                            : u.phone}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
+                    {(u.telegramConnected || u.isBotOnly) && (
+                      <Badge variant="outline">TG</Badge>
+                    )}
                     <Badge variant={u.role === 'SELLER' ? 'warning' : 'outline'}>{u.role}</Badge>
                     <span className="text-[#817781] text-[11px]">{formatDate(u.createdAt)}</span>
                   </div>
