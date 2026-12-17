@@ -1,174 +1,146 @@
 export type BotRole = 'ADMIN' | 'SELLER' | 'CUSTOMER' | 'GUEST';
 
+type ReplyKeyboardButton = { text: string; web_app?: { url: string } };
+
+function withReplyKeyboardOptions(keyboard: ReplyKeyboardButton[][]) {
+  return {
+    keyboard,
+    resize_keyboard: true,
+    one_time_keyboard: false,
+    is_persistent: true,
+    input_field_placeholder: 'Kerakli bo‘limni tanlang...',
+  };
+}
+
 export function buildRoleMainKeyboard(role: BotRole, webAppUrl: string) {
   switch (role) {
     case 'ADMIN':
-      return {
-        keyboard: [
-          [
-            { text: '🛡️ Admin Panel', web_app: { url: `${webAppUrl}/admin` } },
-            { text: '📊 Platforma statistikasi' },
-          ],
-          [
-            { text: '👨‍🍳 Sotuvchilarni tekshirish' },
-            { text: '📦 Barcha buyurtmalar' },
-          ],
-          [
-            { text: '🚩 Shikoyatlar' },
-            { text: '👥 Foydalanuvchilar', web_app: { url: `${webAppUrl}/admin/users` } },
-          ],
-          [
-            { text: '🍰 Shirinliklar' },
-            { text: '💰 Narxlar' },
-          ],
+      return withReplyKeyboardOptions([
+        [
+          { text: '🛡️ Admin Panel', web_app: { url: `${webAppUrl}/admin` } },
+          { text: '📊 Platforma statistikasi' },
         ],
-        resize_keyboard: true,
-        is_persistent: true,
-      };
+        [
+          { text: '👨‍🍳 Sotuvchilarni tekshirish' },
+          { text: '📦 Barcha buyurtmalar' },
+        ],
+        [
+          { text: '🚩 Shikoyatlar' },
+          { text: '👥 Foydalanuvchilar', web_app: { url: `${webAppUrl}/admin/users` } },
+        ],
+        [
+          { text: '🍰 Shirinliklar' },
+          { text: '💰 Narxlar' },
+        ],
+      ]);
 
     case 'SELLER':
-      return {
-        keyboard: [
-          [
-            { text: '📥 Kelgan buyurtmalar' },
-            { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
-          ],
-          [
-            { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
-            { text: '🧁 Do‘kon shirinliklari', web_app: { url: `${webAppUrl}/seller/products` } },
-          ],
-          [
-            { text: '🍰 Katalog & Narxlar' },
-            { text: '🌐 Saytni ochish', web_app: { url: webAppUrl } },
-          ],
+      return withReplyKeyboardOptions([
+        [
+          { text: '📥 Kelgan buyurtmalar' },
+          { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
         ],
-        resize_keyboard: true,
-        is_persistent: true,
-      };
+        [
+          { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
+          { text: '🧁 Do‘kon shirinliklari', web_app: { url: `${webAppUrl}/seller/products` } },
+        ],
+        [
+          { text: '🍰 Katalog & Narxlar' },
+          { text: '🌐 Saytni ochish', web_app: { url: webAppUrl } },
+        ],
+      ]);
 
     case 'CUSTOMER':
-      return {
-        keyboard: [
-          [{ text: '🍰 Shirinliklar' }, { text: '💰 Narxlar' }],
-          [
-            { text: '📦 Buyurtmalarim' },
-            { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
-          ],
-          [
-            { text: '🚀 Saytni ochish', web_app: { url: webAppUrl } },
-            { text: '👤 Profilim', web_app: { url: `${webAppUrl}/account/profile` } },
-          ],
+      return withReplyKeyboardOptions([
+        [{ text: '🍰 Shirinliklar' }, { text: '💰 Narxlar' }],
+        [
+          { text: '📦 Buyurtmalarim' },
+          { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
         ],
-        resize_keyboard: true,
-        is_persistent: true,
-      };
+        [
+          { text: '🚀 Saytni ochish', web_app: { url: webAppUrl } },
+          { text: '👤 Profilim', web_app: { url: `${webAppUrl}/account/profile` } },
+        ],
+      ]);
 
     case 'GUEST':
     default:
-      return {
-        keyboard: [
-          [{ text: '🍰 Shirinliklar' }, { text: '💰 Narxlar' }],
-          [{ text: '📦 Buyurtmalarim' }, { text: '👨‍🍳 Qandolatchi kabineti' }],
-          [{ text: '🌐 Saytni ochish & Login' }],
-        ],
-        resize_keyboard: true,
-        is_persistent: true,
-      };
+      return withReplyKeyboardOptions([
+        [{ text: '🍰 Shirinliklar' }, { text: '💰 Narxlar' }],
+        [{ text: '📦 Buyurtmalarim' }, { text: '👨‍🍳 Qandolatchi kabineti' }],
+        [{ text: '🌐 Saytni ochish & Login' }],
+      ]);
   }
 }
 
 export function buildProductsKeyboard(webAppUrl: string) {
-  return {
-    keyboard: [
-      [
-        { text: '🛍️ To‘liq katalog (Sayt)', web_app: { url: `${webAppUrl}/explore` } },
-        { text: '💰 Narxlarni ko‘rish' },
-      ],
-      [
-        { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
-        { text: '⬅️ Ortga qaytish' },
-      ],
+  return withReplyKeyboardOptions([
+    [
+      { text: '🛍️ To‘liq katalog (Sayt)', web_app: { url: `${webAppUrl}/explore` } },
+      { text: '💰 Narxlarni ko‘rish' },
     ],
-    resize_keyboard: true,
-    is_persistent: true,
-  };
+    [
+      { text: '🛒 Savatcha', web_app: { url: `${webAppUrl}/cart` } },
+      { text: '⬅️ Ortga qaytish' },
+    ],
+  ]);
 }
 
 export function buildPricesKeyboard() {
-  return {
-    keyboard: [
-      [{ text: '📉 Eng arzonidan' }, { text: '📈 Eng qimmatidan' }],
-      [{ text: '💵 Narx belgilash' }, { text: '⬅️ Ortga qaytish' }],
-    ],
-    resize_keyboard: true,
-    is_persistent: true,
-  };
+  return withReplyKeyboardOptions([
+    [{ text: '📉 Eng arzonidan' }, { text: '📈 Eng qimmatidan' }],
+    [{ text: '💵 Narx belgilash' }, { text: '⬅️ Ortga qaytish' }],
+  ]);
 }
 
 export function buildOrdersKeyboard(webAppUrl: string, role: BotRole) {
   if (role === 'SELLER') {
-    return {
-      keyboard: [
-        [
-          { text: '📋 Buyurtmalarni ochish (Sayt)', web_app: { url: `${webAppUrl}/seller/orders` } },
-          { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
-        ],
-        [
-          { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
-          { text: '⬅️ Ortga qaytish' },
-        ],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    };
-  }
-
-  return {
-    keyboard: [
+    return withReplyKeyboardOptions([
       [
-        { text: '📜 Oldingi buyurtmalar' },
-        { text: '📋 Buyurtmalarimni ochish', web_app: { url: `${webAppUrl}/account/orders` } },
+        { text: '📋 Buyurtmalarni ochish (Sayt)', web_app: { url: `${webAppUrl}/seller/orders` } },
+        { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
       ],
       [
-        { text: '🛒 Yangi buyurtma', web_app: { url: `${webAppUrl}/explore` } },
+        { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
         { text: '⬅️ Ortga qaytish' },
       ],
+    ]);
+  }
+
+  return withReplyKeyboardOptions([
+    [
+      { text: '📜 Oldingi buyurtmalar' },
+      { text: '📋 Buyurtmalarimni ochish', web_app: { url: `${webAppUrl}/account/orders` } },
     ],
-    resize_keyboard: true,
-    is_persistent: true,
-  };
+    [
+      { text: '🛒 Yangi buyurtma', web_app: { url: `${webAppUrl}/explore` } },
+      { text: '⬅️ Ortga qaytish' },
+    ],
+  ]);
 }
 
 export function buildSellerSubKeyboard(webAppUrl: string) {
-  return {
-    keyboard: [
-      [
-        { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
-        { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
-      ],
-      [
-        { text: '📥 Kelgan buyurtmalar' },
-        { text: '⬅️ Ortga qaytish' },
-      ],
+  return withReplyKeyboardOptions([
+    [
+      { text: '📊 Sotuvchi Paneli', web_app: { url: `${webAppUrl}/seller/dashboard` } },
+      { text: '➕ Shirinlik qo‘shish', web_app: { url: `${webAppUrl}/seller/products/new` } },
     ],
-    resize_keyboard: true,
-    is_persistent: true,
-  };
+    [
+      { text: '📥 Kelgan buyurtmalar' },
+      { text: '⬅️ Ortga qaytish' },
+    ],
+  ]);
 }
 
 export function buildSiteLoginKeyboard(webAppUrl: string) {
-  return {
-    keyboard: [
-      [
-        { text: '🚀 Saytni ochish', web_app: { url: webAppUrl } },
-        { text: '🔐 Login (Kirish)', web_app: { url: `${webAppUrl}/login` } },
-      ],
-      [
-        { text: '📝 Ro‘yxatdan o‘tish', web_app: { url: `${webAppUrl}/register` } },
-        { text: '⬅️ Ortga qaytish' },
-      ],
+  return withReplyKeyboardOptions([
+    [
+      { text: '🚀 Saytni ochish', web_app: { url: webAppUrl } },
+      { text: '🔐 Login (Kirish)', web_app: { url: `${webAppUrl}/login` } },
     ],
-    resize_keyboard: true,
-    is_persistent: true,
-  };
+    [
+      { text: '📝 Ro‘yxatdan o‘tish', web_app: { url: `${webAppUrl}/register` } },
+      { text: '⬅️ Ortga qaytish' },
+    ],
+  ]);
 }

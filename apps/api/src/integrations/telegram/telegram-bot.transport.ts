@@ -38,6 +38,26 @@ export class TelegramBotTransport {
     }
   }
 
+  private static sanitizeReplyMarkupFallback(replyMarkup: unknown): unknown | undefined {
+    if (!replyMarkup || typeof replyMarkup !== 'object') return undefined;
+    const raw = replyMarkup as { keyboard?: unknown[][] };
+    if (!Array.isArray(raw.keyboard)) return undefined;
+
+    return {
+      ...raw,
+      keyboard: raw.keyboard.map((row) =>
+        Array.isArray(row)
+          ? row.map((btn) => {
+              if (btn && typeof btn === 'object' && 'text' in btn) {
+                return { text: String((btn as { text: unknown }).text) };
+              }
+              return btn;
+            })
+          : row
+      ),
+    };
+  }
+
   static async sendMessageWithMarkup(
     token: string,
     chatId: number,
@@ -75,12 +95,14 @@ export class TelegramBotTransport {
           replyMarkup &&
           !String(data.description || '').toLowerCase().includes('chat not found')
         ) {
+          const safeKeyboard = this.sanitizeReplyMarkupFallback(replyMarkup);
           const plainRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chat_id: chatId,
               text: text.replace(/[*_`]/g, ''),
+              ...(safeKeyboard ? { reply_markup: safeKeyboard } : {}),
             }),
           });
           return await plainRes.json();

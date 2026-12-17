@@ -4,7 +4,9 @@ import { createProductSchema } from '../src/validators/product.validator';
 import { createOrderSchema, updateOrderStatusSchema } from '../src/validators/order.validator';
 import { TelegramService } from '../src/integrations/telegram/telegram.service';
 import { TelegramBotRunner } from '../src/integrations/telegram/telegram-bot.runner';
+import { TelegramBotTransport } from '../src/integrations/telegram/telegram-bot.transport';
 import { TelegramController } from '../src/controllers/telegram.controller';
+import { getPublicAppUrl } from '../src/config/env';
 import { OrderService } from '../src/services/order.service';
 import { AdminService } from '../src/services/admin.service';
 import { prisma } from '../src/config/database';
@@ -968,6 +970,41 @@ describe('SweetMarket Product, Order & Telegram Tests', () => {
     orderFindSpy.mockRestore();
     userFindSpy.mockRestore();
     sellerFindSpy.mockRestore();
+    fetchSpy.mockRestore();
+  });
+
+  it('should reject truncated NEXT_PUBLIC_APP_URL values and keep persistent bottom menu keyboard on /start fallback', async () => {
+    const prevUrl = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = 'https://sweet-ca';
+    expect(getPublicAppUrl()).toBe('https://sweet-candy-ten.vercel.app');
+    process.env.NEXT_PUBLIC_APP_URL = prevUrl;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        json: async () => ({ ok: false, error_code: 400, description: 'Bad Request: BUTTON_URL_INVALID' }),
+      } as any)
+      .mockResolvedValueOnce({
+        json: async () => ({ ok: true }),
+      } as any);
+
+    const res = await TelegramBotTransport.sendMessageWithMarkup('123456:TEST_TOKEN', 777, 'Menyu', {
+      keyboard: [[{ text: '🍰 Shirinliklar' }, { text: '🚀 Saytni ochish', web_app: { url: 'https://sweet-ca' } }]],
+      resize_keyboard: true,
+      one_time_keyboard: false,
+      is_persistent: true,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const fallbackBody = JSON.parse((fetchSpy.mock.calls[1][1] as any).body);
+    expect(fallbackBody.reply_markup.is_persistent).toBe(true);
+    expect(fallbackBody.reply_markup.one_time_keyboard).toBe(false);
+    expect(fallbackBody.reply_markup.keyboard[0]).toEqual([
+      { text: '🍰 Shirinliklar' },
+      { text: '🚀 Saytni ochish' },
+    ]);
+
     fetchSpy.mockRestore();
   });
 });

@@ -118,26 +118,40 @@ export function parseDurationToMs(duration: string, fallbackMs: number): number 
   return value * (multipliers[unit] || 1000);
 }
 
+function resolveValidPublicHttpsOrigin(raw?: string): string | undefined {
+  const value = (raw || '').trim();
+  if (!value) return undefined;
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.includes('.') &&
+      !parsed.hostname.endsWith('.local') &&
+      !parsed.hostname.includes('trycloudflare.com') &&
+      !parsed.hostname.includes('loca.lt')
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    // Ignore malformed or truncated URLs such as "https://sweet-ca"
+  }
+  return undefined;
+}
+
 /**
  * Resolves the canonical public HTTPS app URL for Telegram Web App buttons & deep links.
  */
 export function getPublicAppUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL || env.NEXT_PUBLIC_APP_URL;
-  if (configured && configured.startsWith('https://')) {
-    return configured.replace(/\/+$/, '');
-  }
-  return vercelOrigin || 'https://sweet-candy-ten.vercel.app';
+  const configured = resolveValidPublicHttpsOrigin(process.env.NEXT_PUBLIC_APP_URL || env.NEXT_PUBLIC_APP_URL);
+  return configured || vercelOrigin || 'https://sweet-candy-ten.vercel.app';
 }
 
 /**
  * Resolves the canonical public HTTPS API origin when deployed to the cloud.
  */
 export function getPublicApiOrigin(): string {
-  const configured = process.env.API_URL || env.API_URL;
-  if (configured && configured.startsWith('https://') && !configured.includes('trycloudflare.com') && !configured.includes('loca.lt')) {
-    return configured.replace(/\/+$/, '');
-  }
-  return vercelOrigin || 'https://sweet-candy-ten.vercel.app';
+  const configured = resolveValidPublicHttpsOrigin(process.env.API_URL || env.API_URL);
+  return configured || vercelOrigin || 'https://sweet-candy-ten.vercel.app';
 }
 
 export function getGoogleOAuthConfig(): { clientId: string; clientSecret: string; enabled: boolean } {
