@@ -201,6 +201,52 @@ export class AuthController {
     return getPublicApiOrigin();
   }
 
+  private static resolveRequestAppUrl(req: Request): string {
+    const publicAppUrl = getPublicAppUrl();
+    const candidates: string[] = [];
+
+    if (typeof req.query.appOrigin === 'string' && req.query.appOrigin) {
+      candidates.push(req.query.appOrigin);
+    }
+    const originHeader = req.get('origin');
+    if (originHeader) candidates.push(originHeader);
+    const refererHeader = req.get('referer');
+    if (refererHeader) candidates.push(refererHeader);
+
+    const allowedConfigured = new Set<string>([
+      publicAppUrl,
+      env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, ''),
+      ...(env.ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((o) => o.trim().replace(/\/+$/, ''))
+        .filter(Boolean),
+    ]);
+
+    for (const raw of candidates) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+        if (allowedConfigured.has(parsed.origin)) {
+          return parsed.origin;
+        }
+        if (
+          env.NODE_ENV !== 'production' &&
+          (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+        ) {
+          return parsed.origin;
+        }
+      } catch {
+        // Ignore malformed origin/referer values
+      }
+    }
+
+    const apiOrigin = AuthController.resolveRequestApiOrigin(req);
+    if (env.NODE_ENV !== 'production' && (apiOrigin.includes('localhost') || apiOrigin.includes('127.0.0.1'))) {
+      return 'http://localhost:3000';
+    }
+    return publicAppUrl;
+  }
+
   static async telegramWebAppAuth(req: Request, res: Response) {
     try {
       const result = await AuthService.authenticateTelegramWebApp(req.body);
@@ -226,11 +272,13 @@ export class AuthController {
   static async googlePrepareWebApp(req: Request, res: Response) {
     try {
       const origin = AuthController.resolveRequestApiOrigin(req);
+      const appUrl = AuthController.resolveRequestAppUrl(req);
       const data = await AuthService.prepareGoogleOAuthUrl({
         mode: req.body.mode || 'login',
         redirect: req.body.redirect,
         telegramInitData: req.body.telegramInitData,
         origin,
+        appUrl,
       });
       return sendSuccess(res, data);
     } catch (err: unknown) {
@@ -240,6 +288,7 @@ export class AuthController {
   }
 
   static async googleStart(req: Request, res: Response) {
+    const appUrl = AuthController.resolveRequestAppUrl(req);
     try {
       const modeRaw = String(req.query.mode || 'login');
       const mode: 'login' | 'customer' | 'seller' =
@@ -250,17 +299,17 @@ export class AuthController {
         mode,
         redirect,
         origin,
+        appUrl,
       });
       return res.redirect(authUrl);
     } catch (err: unknown) {
-      const appUrl = getPublicAppUrl();
       const msg = err instanceof Error ? err.message : 'Google OAuth error';
       return res.redirect(`${appUrl}/login?error=${encodeURIComponent(msg)}`);
     }
   }
 
   static async googleCallback(req: Request, res: Response) {
-    const appUrl = getPublicAppUrl();
+    const appUrl = AuthController.resolveRequestAppUrl(req);
     try {
       const code = typeof req.query.code === 'string' ? req.query.code : '';
       const state = typeof req.query.state === 'string' ? req.query.state : '';
@@ -268,7 +317,7 @@ export class AuthController {
         return res.redirect(`${appUrl}/login?error=${encodeURIComponent('Google avtorizatsiyasi bekor qilindi.')}`);
       }
       const origin = AuthController.resolveRequestApiOrigin(req);
-      const { redirectUrl } = await AuthService.handleGoogleOAuthCallback({ code, state, origin });
+      const { redirectUrl } = await AuthService.handleGoogleOAuthCallback({ code, state, origin, appUrl });
       return res.redirect(redirectUrl);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google callback error';

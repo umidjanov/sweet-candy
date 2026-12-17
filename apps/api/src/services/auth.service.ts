@@ -960,6 +960,7 @@ export class AuthService {
     redirect?: string;
     telegramInitData?: string;
     origin?: string;
+    appUrl?: string;
   }): Promise<{ authUrl: string; enabled: boolean }> {
     const googleCfg = getGoogleOAuthConfig();
     if (!googleCfg.enabled) {
@@ -977,6 +978,7 @@ export class AuthService {
       tgId: verifiedTg?.telegramId || null,
       tgUsername: verifiedTg?.username || null,
       source: verifiedTg ? 'webapp' : 'web',
+      appUrl: (params.appUrl || getPublicAppUrl()).replace(/\/+$/, ''),
       expiresAt: Date.now() + 15 * 60 * 1000,
     };
 
@@ -1108,11 +1110,12 @@ export class AuthService {
     code: string;
     state: string;
     origin?: string;
+    appUrl?: string;
   }): Promise<{ redirectUrl: string }> {
-    const appUrl = getPublicAppUrl();
+    const fallbackAppUrl = (params.appUrl || getPublicAppUrl()).replace(/\/+$/, '');
     const googleCfg = getGoogleOAuthConfig();
     if (!googleCfg.enabled) {
-      return { redirectUrl: `${appUrl}/login?error=${encodeURIComponent('Google OAuth sozlanmagan')}` };
+      return { redirectUrl: `${fallbackAppUrl}/login?error=${encodeURIComponent('Google OAuth sozlanmagan')}` };
     }
 
     const stateSettingKey = `google_state:${params.state}`;
@@ -1121,6 +1124,11 @@ export class AuthService {
     if (stateRow) {
       await prisma.platformSetting.delete({ where: { key: stateSettingKey } }).catch(() => {});
     }
+
+    const appUrl =
+      typeof stateVal?.appUrl === 'string' && stateVal.appUrl
+        ? stateVal.appUrl.replace(/\/+$/, '')
+        : fallbackAppUrl;
 
     if (!stateVal || Date.now() > Number(stateVal.expiresAt || 0)) {
       return { redirectUrl: `${appUrl}/login?error=${encodeURIComponent('Google sessiyasi eskirgan, qayta urinib ko‘ring.')}` };

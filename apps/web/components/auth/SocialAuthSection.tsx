@@ -267,7 +267,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
       }
 
       const apiBase = getApiBase();
-      const target = `${apiBase}/auth/google/start?mode=${encodeURIComponent(mode)}&redirect=${encodeURIComponent(redirect || '/')}`;
+      const target = `${apiBase}/auth/google/start?mode=${encodeURIComponent(mode)}&redirect=${encodeURIComponent(redirect || '/')}&appOrigin=${encodeURIComponent(window.location.origin)}`;
       window.location.href = target;
     } catch (err: unknown) {
       const msg =
