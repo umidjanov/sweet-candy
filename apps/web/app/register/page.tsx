@@ -13,7 +13,7 @@ export default function RegisterChoicePage() {
     <div className="min-h-[calc(100vh-16rem)] flex items-center justify-center p-4 py-16">
       <div className="w-full max-w-2xl space-y-8 text-center">
         <div>
-          <div className="w-24 h-24 rounded-3xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-3 p-1.5 shadow-soft overflow-hidden">
+          <div className="w-36 h-20 sm:w-40 sm:h-24 rounded-3xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-3 p-1.5 shadow-soft overflow-hidden">
             <img
               src="/logo-sweet-candy.jpg"
               alt="Sweet CANDY"
