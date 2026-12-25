@@ -126,7 +126,8 @@ describe('SweetMarket Product, Order & Telegram Tests', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const firstCallBody = JSON.parse((fetchSpy.mock.calls[0][1] as any).body);
     expect(firstCallBody.text).toContain('Fayzulloh\\_Dev');
-    expect(firstCallBody.text).toContain('Bot haqida ma’lumot va bo‘limlar');
+    expect(firstCallBody.text).toContain('xush kelibsiz');
+    expect(firstCallBody.text).toContain('Assalomu alaykum');
     expect(firstCallBody.reply_markup.inline_keyboard[0][0].web_app.url).toMatch(/^https:\/\//);
     expect(firstCallBody.reply_markup.inline_keyboard[0][1].web_app.url).toMatch(/\/login$/);
 

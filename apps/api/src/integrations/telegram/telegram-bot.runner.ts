@@ -994,13 +994,10 @@ export class TelegramBotRunner {
 
     if (roleCtx.role === 'ADMIN') {
       welcomeText =
-        `🛡️ *Sweet CANDY — Administrator Kabineti*\n\n` +
-        `Assalomu alaykum, *${safeName}*! Siz Admin sifatida ulangansiz.\n\n` +
-        `• *👨‍🍳 Sotuvchilarni tekshirish* (/admin) — Yangi do‘konlarni tasdiqlash yoki rad etish\n` +
-        `• *📊 Platforma statistikasi* (/stats) — Foydalanuvchilar, buyurtmalar va tushum\n` +
-        `• *📦 Barcha buyurtmalar* — Platformadagi barcha buyurtmalarni nazorat qilish\n` +
-        `• *🚩 Shikoyatlar* — Foydalanuvchi murojaatlarini hal qilish\n` +
-        `• *🍰 Shirinliklar / 💰 Narxlar* — Katalog va narxlarni ko‘rish`;
+        `🛡️ *Sweet Candy* — Admin kabinetiga xush kelibsiz!\n\n` +
+        `Assalomu alaykum, *${safeName}*! 👋\n` +
+        `• 👨‍🍳 *Sotuvchilarni tekshirish* va tasdiqlash (/admin)\n` +
+        `• 📊 *Statistika, buyurtmalar* va shikoyatlarni nazorat qilish (/stats)`;
 
       inlineMarkup = {
         inline_keyboard: [
@@ -1028,13 +1025,11 @@ export class TelegramBotRunner {
           : '⏳ Admin tekshiruvida';
 
       welcomeText =
-        `👨‍🍳 *Sweet CANDY — Qandolatchi Kabineti${storeName}*\n` +
-        `📌 Holat: ${approvalText}\n\n` +
-        `Assalomu alaykum, *${safeName}*! Do‘koningizni boshqarish bo‘limlari:\n` +
-        `• *📥 Kelgan buyurtmalar* (/orders) — Buyurtmalarni qabul qilish va Yandex link yuborish\n` +
-        `• *➕ Shirinlik qo‘shish* — Yangi tort/shirinlik joylash\n` +
-        `• *📊 Sotuvchi Paneli* — Daromad va do‘kon statistikasi\n` +
-        `• *🍰 Katalog & Narxlar* — Platforma mahsulotlari`;
+        `👨‍🍳 *Sweet Candy* — Qandolatchi kabinetiga xush kelibsiz${storeName}!\n\n` +
+        `Assalomu alaykum, *${safeName}*! 👋 (${approvalText})\n` +
+        `• 📥 *Kelgan buyurtmalar* — zakazlarni qabul qilish va Yandex link yuborish\n` +
+        `• ➕ *Shirinlik qo‘shish* — yangi tort va desertlar joylash\n` +
+        `• 📊 *Sotuvchi paneli* — daromad va do‘kon statistikasi`;
 
       inlineMarkup = {
         inline_keyboard: [
@@ -1050,12 +1045,11 @@ export class TelegramBotRunner {
       };
     } else if (roleCtx.role === 'CUSTOMER') {
       welcomeText =
-        `🍭 *Sweet CANDY — Xaridor Kabineti*\n\n` +
-        `Assalomu alaykum, *${safeName}*! Akkauntingiz botga ulangan.\n\n` +
-        `• *🍰 Shirinliklar* (/menu) — Tortlar va pishiriqlar katalogi\n` +
-        `• *💰 Narxlar* (/prices) — Narx va byudjet bo‘yicha tanlash\n` +
-        `• *📦 Buyurtmalarim* (/orders) — Buyurtma holati va Yandex dastafka\n` +
-        `• *🛒 Savatcha / Sayt* — Web App orqali tezkor buyurtma`;
+        `🍭 *Sweet Candy* — Xaridor kabinetiga xush kelibsiz!\n\n` +
+        `Assalomu alaykum, *${safeName}*! 👋\n` +
+        `• 🍰 *Shirinliklar va Narxlar* — katalogdan tanlash va buyurtma berish\n` +
+        `• 📦 *Buyurtmalarim* — faol zakazlar holati va Yandex yetkazib berish\n` +
+        `• 🛒 *Saytni ochish* — savatcha va tezkor xarid`;
 
       inlineMarkup = {
         inline_keyboard: [
@@ -1071,15 +1065,13 @@ export class TelegramBotRunner {
       };
     } else {
       welcomeText =
-        `🍭 *Sweet CANDY — Shirinliklar va Tortlar Platformasi*\n\n` +
-        `Assalomu alaykum, *${safeName}*! Sweet CANDY rasmiy Telegram botiga xush kelibsiz.\n\n` +
-        `📲 *Tezkor kirish:* Saytni ochib *Telegram* yoki *Google* hisobingiz bilan 1 soniyada ro‘yxatdan o‘ting — bot akkauntingizga avtomatik ulanadi!\n\n` +
-        `ℹ️ *Bot haqida ma’lumot va bo‘limlar:*\n` +
-        `• *🍰 Shirinliklar* (/menu) — Barcha shirinliklar rasm va tarkibi bilan\n` +
-        `• *💰 Narxlar* (/prices) — Narxlar va byudjet bo‘yicha qidiruv\n` +
-        `• *📦 Buyurtmalarim* (/orders) — Buyurtmalar holatini kuzatish\n` +
-        `• *👨‍🍳 Qandolatchi kabineti* (/seller) — Qandolatchilar va do‘kon boshqaruvi\n` +
-        `• *🌐 Saytni ochish & Login* (/app) — Telegram va Google orqali kirish`;
+        `🍭 *Sweet Candy* botiga xush kelibsiz!\n\n` +
+        `Assalomu alaykum, *${safeName}*! 👋\n` +
+        `Bu bot orqali siz:\n` +
+        `• 🍰 Uy qandolatchilarining tort va shirinliklarini ko‘rishingiz\n` +
+        `• 💰 Narx bo‘yicha tanlab, onlayn buyurtma berishingiz\n` +
+        `• 📦 Buyurtma holati va Yandex yetkazib berishni kuzatishingiz\n` +
+        `• 👨‍🍳 Qandolatchi sifatida do‘kon ochib zakaz qabul qilishingiz mumkin`;
 
       inlineMarkup = {
         inline_keyboard: [
