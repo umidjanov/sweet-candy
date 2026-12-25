@@ -27,7 +27,7 @@ export class TelegramService {
   }
 
   private static getBotUsername(): string {
-    return (process.env.TELEGRAM_BOT_USERNAME || env.TELEGRAM_BOT_USERNAME || 'sweet_candy_uz_bot').replace(/^@/, '');
+    return (process.env.TELEGRAM_BOT_USERNAME || env.TELEGRAM_BOT_USERNAME || 'Cake_diyora_bot').replace(/^@/, '');
   }
 
   static getBotUrl(): string {

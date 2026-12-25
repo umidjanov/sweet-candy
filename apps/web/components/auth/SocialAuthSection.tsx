@@ -56,6 +56,11 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
       .catch(() => setGoogleConfig({ enabled: false }));
   }, []);
 
+  const botHandle = (googleConfig?.botUrl || 'https://t.me/Cake_diyora_bot')
+    .replace(/^https?:\/\/t\.me\//i, '')
+    .replace(/^@/, '')
+    .split(/[/?#]/)[0] || 'Cake_diyora_bot';
+
   const copy = {
     uz: {
       orDivider: position === 'top' ? 'yoki telefon / email orqali' : 'yoki tezkor kirish',
@@ -63,7 +68,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
         ? `Telegram orqali davom etish (${telegramUser.first_name})`
         : 'Telegram orqali davom etish',
       tgBotHint: 'Telegram botga avtomatik ulanadi',
-      openTgBotBtn: 'Telegram botni ochish (@sweet_candy_uz_bot)',
+      openTgBotBtn: `Telegram botni ochish (@${botHandle})`,
       googleBtn: mode === 'login' ? 'Google hisobi bilan kirish' : 'Google hisobi bilan ro‘yxatdan o‘tish',
       googleHint: 'Telefoningizdagi Google akkauntini tanlang',
       googleNotConfigured:
@@ -90,7 +95,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
         ? `Продолжить через Telegram (${telegramUser.first_name})`
         : 'Продолжить через Telegram',
       tgBotHint: 'Автоматически подключит Telegram-бот',
-      openTgBotBtn: 'Открыть Telegram-бот (@sweet_candy_uz_bot)',
+      openTgBotBtn: `Открыть Telegram-бот (@${botHandle})`,
       googleBtn: mode === 'login' ? 'Войти через Google' : 'Регистрация через Google',
       googleHint: 'Выберите Google-аккаунт на вашем телефоне',
       googleNotConfigured:
@@ -117,7 +122,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
         ? `Continue with Telegram (${telegramUser.first_name})`
         : 'Continue with Telegram',
       tgBotHint: 'Automatically links your Telegram bot',
-      openTgBotBtn: 'Open Telegram Bot (@sweet_candy_uz_bot)',
+      openTgBotBtn: `Open Telegram Bot (@${botHandle})`,
       googleBtn: mode === 'login' ? 'Continue with Google' : 'Sign up with Google',
       googleHint: 'Select your Google account on your phone',
       googleNotConfigured:
@@ -332,7 +337,7 @@ export const SocialAuthSection: React.FC<SocialAuthSectionProps> = ({
           </div>
         ) : (
           <a
-            href={googleConfig?.botUrl || 'https://t.me/sweet_candy_uz_bot'}
+            href={googleConfig?.botUrl || 'https://t.me/Cake_diyora_bot'}
             target="_blank"
             rel="noopener noreferrer"
             className="block"

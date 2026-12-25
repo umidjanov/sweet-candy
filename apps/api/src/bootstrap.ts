@@ -31,7 +31,7 @@ export async function ensureAppReady(requestOrigin?: string): Promise<void> {
         const isNonProdVercel =
           process.env.VERCEL_ENV === 'preview' ||
           process.env.VERCEL_ENV === 'development' ||
-          Boolean(requestOrigin && /-.*-.*\.vercel\.app$/i.test(requestOrigin));
+          Boolean(requestOrigin && /-git-.*\.vercel\.app$/i.test(requestOrigin));
 
         if (isVercelRuntime && !isNonProdVercel && (process.env.TELEGRAM_BOT_TOKEN || '').length > 0) {
           const origin = getPublicApiOrigin();
