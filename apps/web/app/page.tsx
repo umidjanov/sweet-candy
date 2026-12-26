@@ -21,10 +21,11 @@ import { Button } from '@/components/ui/button';
 import { ProductCard } from '@/components/product/product-card';
 import { apiClient } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
+import { getLocalizedCategory } from '@/lib/i18n/categories';
 
 export default function HomePage() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [featuredProducts, setFeaturedProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -171,27 +172,30 @@ export default function HomePage() {
         </div>
 
         <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-3 xs:gap-4 sm:gap-6">
-          {popularCats.map((cat: any) => (
-            <Link
-              key={cat.slug}
-              href={`/categories/${cat.slug}`}
-              className="group relative rounded-2xl sm:rounded-3xl overflow-hidden aspect-[4/3] xs:aspect-[4/5] bg-[#FFF8EF] border border-[#EEE6E9] shadow-soft hover:shadow-card transition-all"
-            >
-              <img
-                src={cat.imageUrl || cat.img || 'https://images.unsplash.com/photo-1578985545062-69928b1d9587'}
-                alt={cat.name}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#29252A]/90 via-[#29252A]/30 to-transparent flex flex-col justify-end p-4 sm:p-6">
-                <h3 className="text-base xs:text-lg sm:text-xl font-bold text-white group-hover:text-[#FFF0F5] transition-colors">
-                  {cat.name}
-                </h3>
-                <p className="text-[11px] sm:text-xs text-white/80 mt-0.5 sm:mt-1 line-clamp-1">
-                  {cat.description || cat.desc}
-                </p>
-              </div>
-            </Link>
-          ))}
+          {popularCats.map((cat: any) => {
+            const loc = getLocalizedCategory(cat, lang);
+            return (
+              <Link
+                key={cat.slug}
+                href={`/categories/${cat.slug}`}
+                className="group relative rounded-2xl sm:rounded-3xl overflow-hidden aspect-[4/3] xs:aspect-[4/5] bg-[#FFF8EF] border border-[#EEE6E9] shadow-soft hover:shadow-card transition-all"
+              >
+                <img
+                  src={cat.imageUrl || cat.img || 'https://images.unsplash.com/photo-1578985545062-69928b1d9587'}
+                  alt={loc.name}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#29252A]/90 via-[#29252A]/30 to-transparent flex flex-col justify-end p-4 sm:p-6">
+                  <h3 className="text-base xs:text-lg sm:text-xl font-bold text-white group-hover:text-[#FFF0F5] transition-colors">
+                    {loc.name}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-white/80 mt-0.5 sm:mt-1 line-clamp-1">
+                    {loc.description}
+                  </p>
+                </div>
+              </Link>
+            );
+          })}
         </div>
       </section>
 
@@ -225,7 +229,7 @@ export default function HomePage() {
             <Cake className="w-10 h-10 sm:w-12 sm:h-12 text-[#E85D8E] mx-auto mb-3" />
             <h3 className="text-base sm:text-lg font-bold text-[#29252A]">{t.common.notFound}</h3>
             <p className="text-xs text-[#817781] mt-1 mb-5 sm:mb-6">
-              Sweet CANDY has started clean with zero fake accounts. Registered bakers are baking fresh sweets!
+              {t.homeSections.emptyFeaturedDesc}
             </p>
             <Link href="/register/seller">
               <Button variant="primary">{t.hero.becomeSellerBtn}</Button>
@@ -287,7 +291,7 @@ export default function HomePage() {
           <div className="relative rounded-3xl overflow-hidden shadow-card border border-[#EEE6E9] aspect-[4/3]">
             <img
               src="https://images.unsplash.com/photo-1558961363-fa8fdf82db35?auto=format&fit=crop&w=1000&q=80"
-              alt="Artisan Baker"
+              alt={t.homeSections.artisanBakerAlt}
               className="w-full h-full object-cover"
             />
           </div>
@@ -322,38 +326,38 @@ export default function HomePage() {
       <section className="max-w-4xl mx-auto px-3 xs:px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-8 sm:mb-12">
           <span className="text-xs font-bold uppercase tracking-wider text-[#E85D8E]">
-            Got Questions?
+            {t.homeSections.faqEyebrow}
           </span>
           <h2 className="text-2xl sm:text-3xl font-black text-[#29252A] mt-1">
-            Frequently Asked Questions
+            {t.homeSections.faqTitle}
           </h2>
         </div>
 
         <div className="space-y-3 sm:space-y-4">
           <div className="bg-white rounded-2xl p-4 sm:p-6 border border-[#EEE6E9] shadow-soft">
             <h4 className="font-bold text-sm sm:text-base text-[#29252A] mb-2">
-              Can I contact the seller directly before or after placing an order?
+              {t.homeSections.faq1Q}
             </h4>
             <p className="text-xs sm:text-sm text-[#817781] leading-relaxed">
-              Yes! Every approved seller has their public contact phone number displayed on product details, allowing you to call directly with questions about custom decoration or allergy requirements.
+              {t.homeSections.faq1A}
             </p>
           </div>
 
           <div className="bg-white rounded-2xl p-4 sm:p-6 border border-[#EEE6E9] shadow-soft">
             <h4 className="font-bold text-sm sm:text-base text-[#29252A] mb-2">
-              How does Telegram integration work for sellers?
+              {t.homeSections.faq2Q}
             </h4>
             <p className="text-xs sm:text-sm text-[#817781] leading-relaxed">
-              Sellers connect their Telegram bot in one click using a secure connection link in their Seller Dashboard. Once connected, every new order sends an instant notification with full order details directly to their phone.
+              {t.homeSections.faq2A}
             </p>
           </div>
 
           <div className="bg-white rounded-2xl p-4 sm:p-6 border border-[#EEE6E9] shadow-soft">
             <h4 className="font-bold text-sm sm:text-base text-[#29252A] mb-2">
-              What happens if my cart contains sweets from different bakers?
+              {t.homeSections.faq3Q}
             </h4>
             <p className="text-xs sm:text-sm text-[#817781] leading-relaxed">
-              Sweet CANDY automatically isolates and splits orders by vendor during checkout. Each seller receives and fulfills only their own cakes and desserts, with separate status tracking.
+              {t.homeSections.faq3A}
             </p>
           </div>
         </div>

@@ -23,9 +23,9 @@ export const Footer: React.FC = () => {
               {t.footer.about}
             </p>
             <div className="flex items-center gap-1.5 text-xs text-[#817781]">
-              <span>Made with</span>
+              <span>{t.footer.madeWithPrefix}</span>
               <Heart className="w-3.5 h-3.5 text-[#E85D8E] fill-[#E85D8E] flex-shrink-0" />
-              <span>for sweet lovers</span>
+              <span>{t.footer.madeWithSuffix}</span>
             </div>
           </div>
 
