@@ -90,7 +90,7 @@ export default function HomePage() {
         <div className="max-w-7xl 3xl:max-w-[1440px] mx-auto px-3 xs:px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="text-center max-w-3xl mx-auto space-y-4 xs:space-y-5 sm:space-y-6">
             {/* Sweet CANDY Logo Emblem */}
-            <div className="w-40 h-24 xs:w-44 xs:h-28 sm:w-52 sm:h-32 mx-auto rounded-3xl bg-white/90 border border-[#F5D6DF] shadow-soft p-2 flex items-center justify-center">
+            <div className="w-24 h-24 xs:w-28 xs:h-28 sm:w-32 sm:h-32 mx-auto rounded-3xl bg-white/90 border border-[#F5D6DF] shadow-soft p-2 flex items-center justify-center">
               <img
                 src="/logo-sweet-candy.jpg"
                 alt="Sweet CANDY"

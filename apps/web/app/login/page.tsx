@@ -64,7 +64,7 @@ function LoginForm() {
       </div>
 
       <div className="text-center space-y-1.5">
-        <div className="w-28 h-16 sm:w-32 sm:h-20 rounded-2xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-1 p-1.5 shadow-soft overflow-hidden">
+        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#FFF6F8] border border-[#F5D6DF] flex items-center justify-center mx-auto mb-1 p-1.5 shadow-soft overflow-hidden">
           <img
             src="/logo-sweet-candy.jpg"
             alt="Sweet CANDY"

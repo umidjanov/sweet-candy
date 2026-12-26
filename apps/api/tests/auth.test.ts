@@ -18,6 +18,8 @@ import { AuthService } from '../src/services/auth.service';
 import { AdminService } from '../src/services/admin.service';
 import { TelegramService } from '../src/integrations/telegram/telegram.service';
 import { buildRoleMainKeyboard } from '../src/integrations/telegram/telegram-keyboards';
+import { classifyError } from '../src/utils/error-classifier';
+import { validate } from '../src/middleware/validate';
 import { prisma } from '../src/config/database';
 import { requireRole } from '../src/middleware/auth';
 import { Request, Response } from 'express';
@@ -412,5 +414,45 @@ describe('SweetMarket Security & Authentication Suite', () => {
         serviceArea: 'Tashkent city',
       }).success
     ).toBe(true);
+  });
+
+  it('should classify Prisma/connection/JWT/internal errors into clear user-facing messages by error type', () => {
+    const dbCloseErr = classifyError(
+      'Invalid `prisma.user.findFirst()` invocation in /Users/fayzulloh/apps/api/src/services/auth.service.ts:364:34 Server has closed the connection.',
+      401,
+      'LOGIN_FAILED'
+    );
+    expect(dbCloseErr.statusCode).toBe(503);
+    expect(dbCloseErr.code).toBe('DATABASE_CONNECTION_ERROR');
+    expect(dbCloseErr.message).not.toContain('/Users/');
+    expect(dbCloseErr.message).toContain('Ma’lumotlar bazasi');
+
+    const dupEmailErr = classifyError({ code: 'P2002', message: 'Unique constraint failed on the fields: (`email`)' });
+    expect(dupEmailErr.statusCode).toBe(409);
+    expect(dupEmailErr.code).toBe('DUPLICATE_EMAIL');
+
+    const jwtExpErr = classifyError('jwt expired');
+    expect(jwtExpErr.statusCode).toBe(401);
+    expect(jwtExpErr.code).toBe('TOKEN_EXPIRED');
+
+    const leakErr = classifyError('TypeError: Cannot read properties of undefined\n    at async /var/task/server.js:10:5');
+    expect(leakErr.statusCode).toBe(500);
+    expect(leakErr.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(leakErr.message).not.toContain('/var/task');
+  });
+
+  it('should return field-specific Uzbek validation error messages from validate middleware', async () => {
+    const middleware = validate({ body: customerRegisterSchema });
+    const req: any = { body: { firstName: 'A', lastName: 'B', phone: '123', password: '123', confirmPassword: '123' } };
+    const jsonMock = vi.fn();
+    const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+    const next = vi.fn();
+
+    await middleware(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(422);
+    const payload = jsonMock.mock.calls[0][0];
+    expect(payload.error.code).toBe('VALIDATION_ERROR');
+    expect(payload.error.message).toMatch(/Ism|Telefon|Parol/);
   });
 });

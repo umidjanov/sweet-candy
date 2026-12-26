@@ -38,6 +38,40 @@ export class ApiError extends Error {
   }
 }
 
+function formatUserFacingApiError(rawMsg: string, status: number, code?: string): string {
+  const msg = String(rawMsg || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (
+    code === 'DATABASE_CONNECTION_ERROR' ||
+    msg.includes('Server has closed the connection') ||
+    msg.includes("Can't reach database server") ||
+    msg.includes('connection pool')
+  ) {
+    return 'Ma’lumotlar bazasi bilan aloqa vaqtinchalik uzildi. Iltimos, 2–3 soniyadan keyin qayta urinib ko‘ring.';
+  }
+
+  if (
+    msg.includes('Invalid `prisma.') ||
+    msg.includes('PrismaClient') ||
+    msg.includes('/Users/') ||
+    msg.includes('/var/task/') ||
+    msg.includes('invocation in')
+  ) {
+    return 'Server va ma’lumotlar bazasi o‘rtasida texnik xatolik yuz berdi. Qayta urinib ko‘ring.';
+  }
+
+  if (status === 401 && (code === 'TOKEN_EXPIRED' || lower.includes('expired'))) {
+    return 'Kirish sessiyangiz muddati tugagan. Iltimos, qaytadan tizimga kiring.';
+  }
+
+  if (status >= 502 && status <= 504) {
+    return 'Server vaqtinchalik javob bermayapti. Birozdan so‘ng qayta urinib ko‘ring.';
+  }
+
+  return msg || 'So‘rovni bajarishda xatolik yuz berdi.';
+}
+
 export async function apiClient<T = any>(
   endpoint: string,
   options: RequestInit & { skipAuthRedirect?: boolean } = {}
@@ -99,7 +133,8 @@ export async function apiClient<T = any>(
       }
     }
     const detailMsg = Array.isArray(data?.error?.details) ? data.error.details[0]?.message : undefined;
-    const errorMsg = detailMsg || data?.error?.message || response.statusText || 'Request failed';
+    const rawMsg = detailMsg || data?.error?.message || response.statusText || 'Request failed';
+    const errorMsg = formatUserFacingApiError(rawMsg, response.status, data?.error?.code);
     throw new ApiError(errorMsg, response.status, data?.error?.code, data?.error?.details);
   }
 

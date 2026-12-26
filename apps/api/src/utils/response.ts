@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { classifyError } from './error-classifier';
 
 declare global {
   interface BigInt {
@@ -57,21 +58,24 @@ export function sendError(
   code = 'BAD_REQUEST',
   details?: unknown
 ): Response {
-  const isDbMissing = String(message || '').includes('Environment variable not found: DATABASE_URL');
-  const finalStatus = isDbMissing ? 503 : statusCode;
-  const finalCode = isDbMissing ? 'DATABASE_NOT_CONFIGURED' : code;
-  const finalMessage = isDbMissing
-    ? 'Vercel-da bulutli baza (DATABASE_URL) ulanmagan. Vercel -> Storage -> Neon Postgres ulab, Redeploy qiling.'
-    : message;
+  const classified = classifyError(message, statusCode, code);
+  if (classified.message !== message) {
+    console.error('[API Error Classified]:', {
+      originalCode: code,
+      classifiedCode: classified.code,
+      statusCode: classified.statusCode,
+      rawMessage: message,
+    });
+  }
 
   const payload: ApiResponse = {
     success: false,
     error: {
-      code: finalCode,
-      message: finalMessage,
+      code: classified.code,
+      message: classified.message,
       ...(details !== undefined ? { details } : {}),
     },
   };
-  return res.status(finalStatus).json(payload);
+  return res.status(classified.statusCode).json(payload);
 }
 

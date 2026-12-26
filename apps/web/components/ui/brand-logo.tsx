@@ -17,9 +17,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   className,
 }) => {
   const imgSizes = {
-    sm: 'w-12 h-7 xs:w-14 xs:h-8',
-    md: 'w-12 h-7 xs:w-14 xs:h-8 sm:w-16 sm:h-10 lg:w-[74px] lg:h-11',
-    lg: 'w-32 h-20 sm:w-40 sm:h-24',
+    sm: 'w-8 h-8 xs:w-9 xs:h-9',
+    md: 'w-8 h-8 xs:w-9 xs:h-9 sm:w-11 sm:h-11 lg:w-12 lg:h-12',
+    lg: 'w-20 h-20 sm:w-24 sm:h-24',
   };
 
   const textSizes = {
